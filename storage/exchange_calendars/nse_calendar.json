@@ -1,0 +1,101 @@
+{
+    "schema_version": 1,
+    "exchange": "NSE",
+    "market": "EQUITY",
+    "year": 2026,
+    "holidays": [
+        {
+            "date": "2026-01-15",
+            "description": "Municipal Corporation Election in Maharashtra"
+        },
+        {
+            "date": "2026-01-26",
+            "description": "Republic Day"
+        },
+        {
+            "date": "2026-02-19",
+            "description": "Chhatrapati Shivaji Maharaj Jayanti"
+        },
+        {
+            "date": "2026-03-03",
+            "description": "Holi (Second Day)"
+        },
+        {
+            "date": "2026-03-19",
+            "description": "Gudhi Padwa"
+        },
+        {
+            "date": "2026-03-26",
+            "description": "Ram Navami"
+        },
+        {
+            "date": "2026-03-31",
+            "description": "Mahavir Jayanti"
+        },
+        {
+            "date": "2026-04-01",
+            "description": "Annual Bank Closing"
+        },
+        {
+            "date": "2026-04-03",
+            "description": "Good Friday"
+        },
+        {
+            "date": "2026-04-14",
+            "description": "Dr. Babasaheb Ambedkar Jayanti"
+        },
+        {
+            "date": "2026-05-01",
+            "description": "Maharashtra Din / Buddha Pournima"
+        },
+        {
+            "date": "2026-05-28",
+            "description": "Bakri ID (Id-Uz-Zuha)"
+        },
+        {
+            "date": "2026-06-26",
+            "description": "Muharram"
+        },
+        {
+            "date": "2026-08-26",
+            "description": "Id-E-Milad"
+        },
+        {
+            "date": "2026-09-14",
+            "description": "Ganesh Chaturthi"
+        },
+        {
+            "date": "2026-10-02",
+            "description": "Mahatma Gandhi Jayanti"
+        },
+        {
+            "date": "2026-10-20",
+            "description": "Dussehra"
+        },
+        {
+            "date": "2026-11-10",
+            "description": "Diwali (Bali Pratipada)"
+        },
+        {
+            "date": "2026-11-24",
+            "description": "Guru Nanak Jayanti"
+        },
+        {
+            "date": "2026-12-25",
+            "description": "Christmas"
+        }
+    ],
+    "special_sessions": [
+        {
+            "date": "2026-11-08",
+            "type": "MUHURAT_TRADING",
+            "description": "Diwali Laxmi Pujan - Muhurat Trading",
+            "open_time": null,
+            "close_time": null
+        }
+    ],
+    "source": "NSE_OFFICIAL_CALENDAR_MANUAL_SEED",
+    "fetched_at": "2026-09-12T18:46:49.297224+05:30",
+    "verification_status": "VERIFIED",
+    "verified_at": "2026-09-12T18:46:49.297224+05:30"
+}
