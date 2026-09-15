@@ -447,3 +447,156 @@ def test_invalid_constructor_rejected():
             client=FakeAngelClient(),
             max_retries=0,
         )
+        
+def test_websocket_credentials_reuse_single_session(
+    monkeypatch,
+):
+    class AuthClient:
+        def __init__(self, api_key):
+            self.api_key = api_key
+            self.generate_session_calls = 0
+
+        def generateSession(
+            self,
+            client_code,
+            mpin,
+            totp,
+        ):
+            self.generate_session_calls += 1
+
+            return {
+                "status": True,
+                "data": {
+                    "jwtToken": "jwt-test-token",
+                    "feedToken": "feed-test-token",
+                    "refreshToken": "refresh-test-token",
+                },
+            }
+
+    created_clients = []
+
+    def fake_smart_connect(api_key):
+        client = AuthClient(api_key)
+        created_clients.append(client)
+        return client
+
+    monkeypatch.setattr(
+        "app.data.providers.angel_one.SmartConnect",
+        fake_smart_connect,
+    )
+
+    settings = AngelOneSettings(
+        api_key="test-api-key",
+        client_code="client",
+        mpin="1234",
+        totp_secret="JBSWY3DPEHPK3PXP",
+    )
+
+    provider = AngelOneProvider(
+        settings=settings,
+        sleep_fn=lambda _: None,
+    )
+
+    first = provider.get_websocket_credentials()
+    second = provider.get_websocket_credentials()
+
+    assert first == (
+        "jwt-test-token",
+        "feed-test-token",
+    )
+
+    assert second == first
+
+    assert len(created_clients) == 1
+
+    assert (
+        created_clients[0]
+        .generate_session_calls
+        == 1
+    )
+
+
+def test_missing_jwt_token_blocks_authentication(
+    monkeypatch,
+):
+    class AuthClient:
+        def __init__(self, api_key):
+            pass
+
+        def generateSession(
+            self,
+            client_code,
+            mpin,
+            totp,
+        ):
+            return {
+                "status": True,
+                "data": {
+                    "feedToken": "feed-test-token",
+                },
+            }
+
+    monkeypatch.setattr(
+        "app.data.providers.angel_one.SmartConnect",
+        AuthClient,
+    )
+
+    settings = AngelOneSettings(
+        api_key="test",
+        client_code="client",
+        mpin="1234",
+        totp_secret="JBSWY3DPEHPK3PXP",
+    )
+
+    provider = AngelOneProvider(
+        settings=settings,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="JWT token",
+    ):
+        provider.get_websocket_credentials()
+
+
+def test_missing_feed_token_blocks_authentication(
+    monkeypatch,
+):
+    class AuthClient:
+        def __init__(self, api_key):
+            pass
+
+        def generateSession(
+            self,
+            client_code,
+            mpin,
+            totp,
+        ):
+            return {
+                "status": True,
+                "data": {
+                    "jwtToken": "jwt-test-token",
+                },
+            }
+
+    monkeypatch.setattr(
+        "app.data.providers.angel_one.SmartConnect",
+        AuthClient,
+    )
+
+    settings = AngelOneSettings(
+        api_key="test",
+        client_code="client",
+        mpin="1234",
+        totp_secret="JBSWY3DPEHPK3PXP",
+    )
+
+    provider = AngelOneProvider(
+        settings=settings,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="feed token",
+    ):
+        provider.get_websocket_credentials()

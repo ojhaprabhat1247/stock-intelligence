@@ -101,8 +101,15 @@ class AngelOneProvider(MarketDataProvider):
 
         self._settings = settings
         self._client = client
+
+        # A caller-supplied client may already be usable for REST tests/calls,
+        # but it does not prove that we possess WebSocket credentials.
         self._authenticated = client is not None
 
+        self._jwt_token: str | None = None
+        self._feed_token: str | None = None
+        self._refresh_token: str | None = None
+        
         self._max_retries = max_retries
         self._retry_backoff_seconds = retry_backoff_seconds
         self._chunk_pause_seconds = chunk_pause_seconds
@@ -172,6 +179,7 @@ class AngelOneProvider(MarketDataProvider):
                 settings.mpin,
                 totp,
             )
+
         except Exception as exc:
             raise RuntimeError(
                 "Angel One authentication request failed."
@@ -192,8 +200,74 @@ class AngelOneProvider(MarketDataProvider):
                 f"Angel One authentication failed: {message}"
             )
 
+        data = response.get("data")
+
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                "Angel One authentication response "
+                "does not contain valid session data."
+            )
+
+        jwt_token = str(
+            data.get("jwtToken") or ""
+        ).strip()
+
+        feed_token = str(
+            data.get("feedToken") or ""
+        ).strip()
+
+        refresh_token = str(
+            data.get("refreshToken") or ""
+        ).strip()
+
+        if not jwt_token:
+            raise RuntimeError(
+                "Angel One authentication response "
+                "does not contain JWT token."
+            )
+
+        if not feed_token:
+            raise RuntimeError(
+                "Angel One authentication response "
+                "does not contain feed token."
+            )
+
+        # Commit authentication state only after the complete
+        # response has passed validation.
         self._client = client
+        self._jwt_token = jwt_token
+        self._feed_token = feed_token
+        self._refresh_token = (
+            refresh_token or None
+        )
         self._authenticated = True
+
+    def get_websocket_credentials(
+        self,
+    ) -> tuple[str, str]:
+        """
+        Return credentials from the existing authenticated session.
+
+        This method MUST NOT create a second Angel One session.
+        """
+
+        self._ensure_authenticated()
+
+        jwt_token = str(
+            self._jwt_token or ""
+        ).strip()
+
+        feed_token = str(
+            self._feed_token or ""
+        ).strip()
+
+        if not jwt_token or not feed_token:
+            raise RuntimeError(
+                "Angel One WebSocket credentials are unavailable "
+                "from the current authenticated session."
+            )
+
+        return jwt_token, feed_token
 
     @staticmethod
     def _normalize_ticker(

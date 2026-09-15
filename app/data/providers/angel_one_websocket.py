@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from math import isfinite
 from typing import Any, Callable
 
-import pyotp
+
 from SmartApi.smartWebSocketV2 import SmartWebSocketV2
 
 from app.data.live_quote import IST, LiveQuote, validate_live_quote
@@ -174,54 +174,37 @@ class AngelOneWebSocketProvider:
         return getter()
 
     def _build_socket(self):
-        ensure_auth = getattr(
-            self._rest_provider,
-            "_ensure_authenticated",
-            None,
-        )
-
-        if not callable(ensure_auth):
-            raise RuntimeError(
-                "Angel One REST provider cannot authenticate."
-            )
-
-        ensure_auth()
-
         settings = self._get_settings()
 
-        client = getattr(
+        credentials_getter = getattr(
             self._rest_provider,
-            "_client",
+            "get_websocket_credentials",
             None,
         )
 
-        if client is None:
+        if not callable(credentials_getter):
             raise RuntimeError(
-                "Angel One authenticated client unavailable."
+                "Angel One REST provider cannot supply "
+                "WebSocket credentials."
             )
 
-        session = client.generateSession(
-            settings.client_code,
-            settings.mpin,
-            pyotp.TOTP(
-                settings.totp_secret
-            ).now(),
-        )
-
-        if not isinstance(session, dict):
-            raise RuntimeError(
-                "Angel One authentication returned invalid response."
+        try:
+            auth_token, feed_token = (
+                credentials_getter()
             )
-
-        if session.get("status") is not True:
+        except Exception as exc:
             raise RuntimeError(
-                "Angel One WebSocket authentication failed."
-            )
+                "Unable to obtain Angel One "
+                "WebSocket credentials."
+            ) from exc
 
-        data = session.get("data") or {}
+        auth_token = str(
+            auth_token or ""
+        ).strip()
 
-        auth_token = data.get("jwtToken")
-        feed_token = data.get("feedToken")
+        feed_token = str(
+            feed_token or ""
+        ).strip()
 
         if not auth_token:
             raise RuntimeError(
