@@ -1,4 +1,5 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -8,10 +9,14 @@ import app.data.scan_data_builder as builder
 from app.data.data_errors import (
     LivePriceRequiredError,
 )
+
 from app.data.provider_router import (
     RoutedMarketData,
     RoutedLivePrice,
 )
+
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 def make_data(
@@ -63,12 +68,41 @@ def routed_market(
             10,
             30,
         ),
-        latest_timestamp=(
-            pd.Timestamp(
-                data.index[-1]
-            )
+        latest_timestamp=pd.Timestamp(
+            data.index[-1]
         ),
         is_live_capable=True,
+    )
+
+
+def verified_live_price(
+    price: float = 1234.50,
+    provider: str = "BROKER_B",
+) -> RoutedLivePrice:
+
+    exchange_timestamp = datetime(
+        2026,
+        9,
+        15,
+        10,
+        29,
+        58,
+        tzinfo=IST,
+    )
+
+    return RoutedLivePrice(
+        price=price,
+        provider=provider,
+        fetched_at=datetime(
+            2026,
+            9,
+            15,
+            10,
+            30,
+            tzinfo=IST,
+        ),
+        exchange_timestamp=exchange_timestamp,
+        freshness_verified=True,
     )
 
 
@@ -79,8 +113,7 @@ def install_base_mocks(
     monkeypatch.setattr(
         builder,
         "get_stock_config",
-        lambda symbol:
-            config(),
+        lambda symbol: config(),
     )
 
     monkeypatch.setattr(
@@ -169,7 +202,7 @@ def test_closed_market_does_not_request_live_price(
     )
 
 
-def test_open_market_live_price_is_propagated(
+def test_open_market_verified_live_price_is_propagated(
     monkeypatch,
 ):
 
@@ -188,16 +221,9 @@ def test_open_market_live_price_is_propagated(
         builder,
         "route_live_price",
         lambda **kwargs:
-            RoutedLivePrice(
+            verified_live_price(
                 price=1234.50,
                 provider="BROKER_B",
-                fetched_at=datetime(
-                    2026,
-                    9,
-                    15,
-                    10,
-                    30,
-                ),
             ),
     )
 
@@ -227,6 +253,29 @@ def test_open_market_live_price_is_propagated(
             "live_price_provider"
         ]
         == "BROKER_B"
+    )
+
+
+def test_verified_live_price_contains_exchange_timestamp():
+
+    routed = verified_live_price()
+
+    assert (
+        routed.exchange_timestamp
+        == datetime(
+            2026,
+            9,
+            15,
+            10,
+            29,
+            58,
+            tzinfo=IST,
+        )
+    )
+
+    assert (
+        routed.freshness_verified
+        is True
     )
 
 
@@ -270,12 +319,51 @@ def test_open_market_missing_live_price_blocks(
         )
 
 
+def test_open_market_unverified_live_price_blocks(
+    monkeypatch,
+):
+
+    install_base_mocks(
+        monkeypatch
+    )
+
+    monkeypatch.setattr(
+        builder,
+        "get_market_session",
+        lambda **kwargs:
+            "OPEN",
+    )
+
+    def fake_unverified_price(
+        **kwargs,
+    ):
+
+        raise LivePriceRequiredError(
+            "VERIFIED LIVE QUOTE REQUIRED"
+        )
+
+    monkeypatch.setattr(
+        builder,
+        "route_live_price",
+        fake_unverified_price,
+    )
+
+    with pytest.raises(
+        LivePriceRequiredError,
+        match="LIVE PRICE REQUIRED",
+    ):
+        builder.build_stock_scan_input(
+            symbol="AAA",
+            providers=[
+                "BROKER_A"
+            ],
+        )
+
+
 def test_live_price_error_is_classified():
 
-    error = (
-        LivePriceRequiredError(
-            "live quote unavailable"
-        )
+    error = LivePriceRequiredError(
+        "live quote unavailable"
     )
 
     assert (
@@ -294,8 +382,7 @@ def test_provider_provenance_preserved(
     monkeypatch.setattr(
         builder,
         "get_stock_config",
-        lambda symbol:
-            config(),
+        lambda symbol: config(),
     )
 
     monkeypatch.setattr(
@@ -323,13 +410,11 @@ def test_provider_provenance_preserved(
     ):
 
         if data_type == "STOCK":
-
             return routed_market(
                 "BROKER_B"
             )
 
         if ticker == "^NSEI":
-
             return routed_market(
                 "BROKER_A"
             )
@@ -348,16 +433,9 @@ def test_provider_provenance_preserved(
         builder,
         "route_live_price",
         lambda **kwargs:
-            RoutedLivePrice(
+            verified_live_price(
                 price=500.0,
                 provider="BROKER_D",
-                fetched_at=datetime(
-                    2026,
-                    9,
-                    15,
-                    10,
-                    30,
-                ),
             ),
     )
 

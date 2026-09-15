@@ -128,6 +128,18 @@ class AngelOneProvider(MarketDataProvider):
     @property
     def supports_live_price(self) -> bool:
         return True
+    
+    @property
+    def supports_verified_live_quote(self) -> bool:
+        """
+        Angel One REST ltpData() currently returns LTP
+        without an exchange/feed timestamp in our verified
+        response.
+
+        Therefore this REST provider must NOT be trusted
+        for freshness-critical live recommendations.
+        """
+        return False
 
     def _get_settings(self) -> AngelOneSettings:
         if self._settings is None:

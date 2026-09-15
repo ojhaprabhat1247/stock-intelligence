@@ -18,8 +18,21 @@ class MarketDataProvider(ABC):
     @property
     def supports_live_price(self) -> bool:
         """
-        Whether this provider can return a verified
-        current/LTP price during an open market.
+        Provider can return an LTP/current-price value.
+
+        This does NOT mean that the quote contains a
+        verifiable exchange timestamp.
+        """
+        return False
+
+    @property
+    def supports_verified_live_quote(self) -> bool:
+        """
+        True only when the provider can return a live
+        quote whose exchange/feed timestamp can be
+        independently freshness-validated.
+
+        A timestamp-less REST LTP must return False.
         """
         return False
 

@@ -1,4 +1,5 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -8,6 +9,10 @@ import app.data.provider_router as router
 from app.data.data_errors import (
     DataProviderError,
     LiveProviderRequiredError,
+)
+from app.data.live_quote import (
+    IST,
+    LiveQuote,
 )
 
 
@@ -77,6 +82,66 @@ class FakeProvider:
         )
 
 
+class FakeLiveProvider:
+
+    def __init__(
+        self,
+        *,
+        quote=None,
+        fail=False,
+    ):
+        self.quote = quote
+        self.fail = fail
+        self.started = False
+        self._subscribed = set()
+
+    @property
+    def supports_verified_live_quote(self):
+        return True
+
+    @property
+    def is_running(self):
+        return self.started
+
+    @property
+    def subscribed_tickers(self):
+        return tuple(
+            sorted(self._subscribed)
+        )
+
+    def start(
+        self,
+        *,
+        wait_for_connection=True,
+    ):
+        self.started = True
+
+    def subscribe(
+        self,
+        ticker,
+    ):
+        self._subscribed.add(
+            ticker
+        )
+
+    def get_latest_quote(
+        self,
+        ticker,
+    ):
+
+        if self.fail:
+            raise RuntimeError(
+                "feed unavailable"
+            )
+
+        if self.quote is None:
+            raise RuntimeError(
+                "no quote"
+            )
+
+        return self.quote
+
+
 def market_open_time():
 
     return datetime(
@@ -85,6 +150,31 @@ def market_open_time():
         15,
         10,
         30,
+    )
+
+
+def verified_quote(
+    *,
+    ticker="AAA",
+    price=1234.50,
+):
+
+    timestamp = datetime(
+        2026,
+        9,
+        15,
+        10,
+        30,
+        tzinfo=IST,
+    )
+
+    return LiveQuote(
+        ticker=ticker,
+        price=price,
+        exchange_timestamp=timestamp,
+        received_at=timestamp,
+        provider="ANGEL_ONE_WS",
+        symbol_token="12345",
     )
 
 
@@ -103,17 +193,13 @@ def test_first_provider_success(
         lambda name: provider,
     )
 
-    result = (
-        router.route_market_data(
-            ticker="AAA",
-            exchange="NSE",
-            providers=["A"],
-            period="1d",
-            interval="1m",
-            current_time=(
-                market_open_time()
-            ),
-        )
+    result = router.route_market_data(
+        ticker="AAA",
+        exchange="NSE",
+        providers=["A"],
+        period="1d",
+        interval="1m",
+        current_time=market_open_time(),
     )
 
     assert result.provider == "A"
@@ -143,17 +229,13 @@ def test_failed_provider_falls_back(
         lambda name: providers[name],
     )
 
-    result = (
-        router.route_market_data(
-            ticker="AAA",
-            exchange="NSE",
-            providers=["A", "B"],
-            period="1d",
-            interval="1m",
-            current_time=(
-                market_open_time()
-            ),
-        )
+    result = router.route_market_data(
+        ticker="AAA",
+        exchange="NSE",
+        providers=["A", "B"],
+        period="1d",
+        interval="1m",
+        current_time=market_open_time(),
     )
 
     assert result.provider == "B"
@@ -188,16 +270,12 @@ def test_stale_provider_falls_back(
         lambda name: providers[name],
     )
 
-    result = (
-        router.route_market_data(
-            ticker="AAA",
-            exchange="NSE",
-            providers=["A", "B"],
-            interval="1m",
-            current_time=(
-                market_open_time()
-            ),
-        )
+    result = router.route_market_data(
+        ticker="AAA",
+        exchange="NSE",
+        providers=["A", "B"],
+        interval="1m",
+        current_time=market_open_time(),
     )
 
     assert result.provider == "B"
@@ -226,25 +304,18 @@ def test_non_live_provider_skipped_open_market(
         lambda name: providers[name],
     )
 
-    result = (
-        router.route_market_data(
-            ticker="AAA",
-            exchange="NSE",
-            providers=[
-                "OLD",
-                "LIVE",
-            ],
-            interval="1m",
-            current_time=(
-                market_open_time()
-            ),
-        )
+    result = router.route_market_data(
+        ticker="AAA",
+        exchange="NSE",
+        providers=[
+            "OLD",
+            "LIVE",
+        ],
+        interval="1m",
+        current_time=market_open_time(),
     )
 
-    assert (
-        result.provider
-        == "LIVE"
-    )
+    assert result.provider == "LIVE"
 
 
 def test_all_non_live_providers_block_open_market(
@@ -272,9 +343,7 @@ def test_all_non_live_providers_block_open_market(
             exchange="NSE",
             providers=["OLD"],
             interval="1m",
-            current_time=(
-                market_open_time()
-            ),
+            current_time=market_open_time(),
         )
 
 
@@ -304,9 +373,7 @@ def test_all_live_providers_fail(
             exchange="NSE",
             providers=["A"],
             interval="1m",
-            current_time=(
-                market_open_time()
-            ),
+            current_time=market_open_time(),
         )
 
 
@@ -324,7 +391,6 @@ def test_duplicate_provider_names_removed(
     )
 
     def fake_factory(name):
-
         calls["count"] += 1
         return provider
 
@@ -334,21 +400,234 @@ def test_duplicate_provider_names_removed(
         fake_factory,
     )
 
-    result = (
-        router.route_market_data(
-            ticker="AAA",
-            exchange="NSE",
-            providers=[
-                "A",
-                "a",
-                " A ",
-            ],
-            interval="1m",
-            current_time=(
-                market_open_time()
-            ),
-        )
+    result = router.route_market_data(
+        ticker="AAA",
+        exchange="NSE",
+        providers=[
+            "A",
+            "a",
+            " A ",
+        ],
+        interval="1m",
+        current_time=market_open_time(),
     )
 
     assert result.provider == "A"
     assert calls["count"] == 1
+
+
+def test_verified_websocket_quote_routes(
+    monkeypatch,
+):
+
+    provider = FakeLiveProvider(
+        quote=verified_quote()
+    )
+
+    monkeypatch.setattr(
+        router,
+        "get_live_quote_provider",
+        lambda name: provider,
+    )
+
+    result = router.route_live_price(
+        ticker="AAA",
+        exchange="NSE",
+        providers=["ANGEL_ONE"],
+        current_time=market_open_time(),
+    )
+
+    assert result.price == 1234.50
+    assert result.provider == "ANGEL_ONE_WS"
+    assert result.freshness_verified is True
+
+    assert result.exchange_timestamp == datetime(
+        2026,
+        9,
+        15,
+        10,
+        30,
+        tzinfo=IST,
+    )
+
+
+def test_live_router_starts_shared_service(
+    monkeypatch,
+):
+
+    provider = FakeLiveProvider(
+        quote=verified_quote()
+    )
+
+    monkeypatch.setattr(
+        router,
+        "get_live_quote_provider",
+        lambda name: provider,
+    )
+
+    assert provider.started is False
+
+    router.route_live_price(
+        ticker="AAA",
+        exchange="NSE",
+        providers=["ANGEL_ONE"],
+        current_time=market_open_time(),
+    )
+
+    assert provider.started is True
+
+
+def test_live_router_subscribes_ticker(
+    monkeypatch,
+):
+
+    provider = FakeLiveProvider(
+        quote=verified_quote()
+    )
+
+    monkeypatch.setattr(
+        router,
+        "get_live_quote_provider",
+        lambda name: provider,
+    )
+
+    router.route_live_price(
+        ticker="AAA",
+        exchange="NSE",
+        providers=["ANGEL_ONE"],
+        current_time=market_open_time(),
+    )
+
+    assert (
+        "AAA"
+        in provider.subscribed_tickers
+    )
+
+
+def test_live_router_does_not_duplicate_subscription(
+    monkeypatch,
+):
+
+    provider = FakeLiveProvider(
+        quote=verified_quote()
+    )
+
+    provider.started = True
+    provider._subscribed.add(
+        "AAA"
+    )
+
+    calls = {
+        "subscribe": 0
+    }
+
+    original = provider.subscribe
+
+    def counting_subscribe(ticker):
+        calls["subscribe"] += 1
+        original(ticker)
+
+    provider.subscribe = counting_subscribe
+
+    monkeypatch.setattr(
+        router,
+        "get_live_quote_provider",
+        lambda name: provider,
+    )
+
+    router.route_live_price(
+        ticker="AAA",
+        exchange="NSE",
+        providers=["ANGEL_ONE"],
+        current_time=market_open_time(),
+    )
+
+    assert calls["subscribe"] == 0
+
+
+def test_unmapped_provider_blocks_live_recommendation():
+
+    with pytest.raises(
+        LiveProviderRequiredError,
+        match="VERIFIED LIVE QUOTE REQUIRED",
+    ):
+        router.route_live_price(
+            ticker="AAA",
+            exchange="NSE",
+            providers=["YAHOO"],
+            current_time=market_open_time(),
+        )
+
+
+def test_failed_live_feed_blocks(
+    monkeypatch,
+):
+
+    provider = FakeLiveProvider(
+        fail=True
+    )
+
+    monkeypatch.setattr(
+        router,
+        "get_live_quote_provider",
+        lambda name: provider,
+    )
+
+    with pytest.raises(
+        LiveProviderRequiredError,
+        match="VERIFIED LIVE QUOTE REQUIRED",
+    ):
+        router.route_live_price(
+            ticker="AAA",
+            exchange="NSE",
+            providers=["ANGEL_ONE"],
+            current_time=market_open_time(),
+        )
+
+
+def test_invalid_live_quote_object_blocks(
+    monkeypatch,
+):
+
+    provider = FakeLiveProvider(
+        quote=1234.50
+    )
+
+    monkeypatch.setattr(
+        router,
+        "get_live_quote_provider",
+        lambda name: provider,
+    )
+
+    with pytest.raises(
+        LiveProviderRequiredError,
+        match="VERIFIED LIVE QUOTE REQUIRED",
+    ):
+        router.route_live_price(
+            ticker="AAA",
+            exchange="NSE",
+            providers=["ANGEL_ONE"],
+            current_time=market_open_time(),
+        )
+
+
+def test_live_price_request_blocked_when_market_closed():
+
+    closed_time = datetime(
+        2026,
+        9,
+        15,
+        16,
+        0,
+    )
+
+    with pytest.raises(
+        LiveProviderRequiredError,
+        match="LIVE PRICE REQUEST BLOCKED",
+    ):
+        router.route_live_price(
+            ticker="AAA",
+            exchange="NSE",
+            providers=["ANGEL_ONE"],
+            current_time=closed_time,
+        )

@@ -319,22 +319,109 @@ def build_stock_scan_input(
     live_price = None
     live_price_provider = None
     live_price_fetched_at = None
+    live_price_exchange_timestamp = None
+    live_price_freshness_verified = False
 
     if market_session in OPEN_SESSIONS:
 
         try:
-            live_result = (
-                route_live_price(
-                    ticker=ticker,
-                    exchange=exchange,
-                    providers=(
-                        provider_chain
-                    ),
-                    current_time=(
-                        current_time
-                    ),
-                )
+            live_result = route_live_price(
+                ticker=ticker,
+                exchange=exchange,
+                providers=provider_chain,
+                current_time=current_time,
             )
+
+            if (
+                live_result.freshness_verified
+                is not True
+            ):
+                raise LivePriceRequiredError(
+                    "Verified live quote flag "
+                    "is not true."
+                )
+
+            exchange_timestamp = getattr(
+                live_result,
+                "exchange_timestamp",
+                None,
+            )
+
+            if exchange_timestamp is None:
+                raise LivePriceRequiredError(
+                    "Verified live quote has no "
+                    "exchange timestamp."
+                )
+
+            if not isinstance(
+                exchange_timestamp,
+                datetime,
+            ):
+                raise LivePriceRequiredError(
+                    "Live quote exchange timestamp "
+                    "is invalid."
+                )
+
+            if (
+                exchange_timestamp.tzinfo
+                is None
+                or exchange_timestamp.utcoffset()
+                is None
+            ):
+                raise LivePriceRequiredError(
+                    "Live quote exchange timestamp "
+                    "must be timezone-aware."
+                )
+
+            price = float(
+                live_result.price
+            )
+
+            if (
+                price != price
+                or price == float("inf")
+                or price == float("-inf")
+                or price <= 0
+            ):
+                raise LivePriceRequiredError(
+                    "Verified live price must be "
+                    "finite and greater than zero."
+                )
+
+            provider_name = str(
+                live_result.provider
+            ).strip()
+
+            if not provider_name:
+                raise LivePriceRequiredError(
+                    "Verified live quote provider "
+                    "is missing."
+                )
+
+            fetched_at = getattr(
+                live_result,
+                "fetched_at",
+                None,
+            )
+
+            if not isinstance(
+                fetched_at,
+                datetime,
+            ):
+                raise LivePriceRequiredError(
+                    "Verified live quote fetched "
+                    "timestamp is invalid."
+                )
+
+            if (
+                fetched_at.tzinfo is None
+                or fetched_at.utcoffset() is None
+            ):
+                raise LivePriceRequiredError(
+                    "Verified live quote fetched "
+                    "timestamp must be "
+                    "timezone-aware."
+                )
 
         except Exception as error:
             raise LivePriceRequiredError(
@@ -345,17 +432,21 @@ def build_stock_scan_input(
                 f"{error}"
             ) from error
 
-        live_price = (
-            live_result.price
-        )
+        live_price = price
 
         live_price_provider = (
-            live_result.provider
+            provider_name
         )
 
         live_price_fetched_at = (
-            live_result.fetched_at
+            fetched_at
         )
+
+        live_price_exchange_timestamp = (
+            exchange_timestamp
+        )
+
+        live_price_freshness_verified = True
 
     # ---------------------------------
     # 6. Final scan input
@@ -460,6 +551,14 @@ def build_stock_scan_input(
             live_price_fetched_at
         ),
 
+                "live_price_exchange_timestamp": (
+            live_price_exchange_timestamp
+        ),
+
+        "live_price_freshness_verified": (
+            live_price_freshness_verified
+        ),
+        
         "stock_data": (
             stock_data
         ),
