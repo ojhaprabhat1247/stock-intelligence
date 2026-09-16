@@ -8,6 +8,9 @@ from app.analysis.multi_stock_scanner import (
     scan_multiple_stocks,
 )
 
+from app.analysis.next_session_plan import (
+    build_next_session_plans,
+)
 
 def run_market_scan(
     symbols: list[str],
@@ -311,7 +314,54 @@ def run_market_scan(
             scanner_blocked
         )
     )
+   
+        # =================================================
+    # 6. Build Closed-Market Next Session Plans
+    # =================================================
 
+    analyzed_records = (
+        list(
+            scan_result.get(
+                "qualified",
+                [],
+            )
+        )
+        + list(
+            scan_result.get(
+                "watchlist",
+                [],
+            )
+        )
+        + list(
+            scan_result.get(
+                "rejected",
+                [],
+            )
+        )
+    )
+
+    closed_records = [
+        record
+        for record in analyzed_records
+        if str(
+            record.get(
+                "market_session",
+                "",
+            )
+        ).strip().upper()
+        in {
+            "CLOSED",
+            "POST_CLOSE",
+        }
+    ]
+
+    next_session = (
+        build_next_session_plans(
+            closed_records
+        )
+    )
+   
+   
     # =================================================
     # 6. Final Result
     # =================================================
@@ -386,6 +436,8 @@ def run_market_scan(
                 ),
             )
         ),
+
+        "next_session": next_session,
 
         "builder_blocked_count": (
             build_result.get(

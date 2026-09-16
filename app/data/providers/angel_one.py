@@ -47,6 +47,25 @@ _SUFFIX_TO_EXCHANGE = {
 }
 
 
+# Canonical Yahoo-style index tickers used by the analysis layer mapped to
+# Angel One SmartAPI spot-index instruments.
+#
+# These tokens/names are from Angel One's published SmartAPI index list.
+# Keeping this registry centralized prevents sector indices from falling
+# through to searchScrip(), which is intended for searchable scrips and
+# rejected these Yahoo-style aliases during real validation.
+_ANGEL_INDEX_MAPPINGS: dict[str, tuple[str, str, str]] = {
+    "^NSEI": ("NSE", "Nifty 50", "99926000"),
+    "^NSEBANK": ("NSE", "Nifty Bank", "99926009"),
+    "^CNXIT": ("NSE", "Nifty IT", "99926008"),
+    "^CNXENERGY": ("NSE", "Nifty Energy", "99926020"),
+    "^CNXFMCG": ("NSE", "Nifty FMCG", "99926021"),
+    "^CNXPHARMA": ("NSE", "Nifty Pharma", "99926023"),
+    "^CNXAUTO": ("NSE", "Nifty Auto", "99926029"),
+    "^CNXMETAL": ("NSE", "Nifty Metal", "99926030"),
+}
+
+
 # Conservative request windows.
 # These are our own safety/configuration limits,
 # not claims about Angel One's official maximum API limits.
@@ -333,6 +352,26 @@ class AngelOneProvider(MarketDataProvider):
         self,
         ticker: str,
     ) -> tuple[str, str, str]:
+
+        normalized_ticker = str(
+            ticker
+        ).strip().upper()
+
+        if not normalized_ticker:
+            raise ValueError(
+                "Ticker cannot be empty."
+            )
+
+        # Index aliases are resolved from Angel One's published spot-index
+        # registry. Do not send Yahoo-style aliases such as ^CNXIT or
+        # ^NSEBANK to searchScrip(); real SmartAPI validation showed those
+        # requests fail with "Scrip not found".
+        mapped_index = _ANGEL_INDEX_MAPPINGS.get(
+            normalized_ticker
+        )
+
+        if mapped_index is not None:
+            return mapped_index
 
         exchange, base_symbol = (
             self._normalize_ticker(ticker)
