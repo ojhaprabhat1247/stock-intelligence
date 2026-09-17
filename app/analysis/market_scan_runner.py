@@ -12,6 +12,151 @@ from app.analysis.next_session_plan import (
     build_next_session_plans,
 )
 
+from app.analysis.fundamental_evidence import (
+    apply_fundamental_overlay,
+    build_fundamental_evidence,
+)
+
+from app.fundamentals.fundamental_service import (
+    FundamentalService,
+)
+
+
+def _apply_fundamentals(
+    scan_result: dict,
+    fundamental_service,
+) -> dict:
+
+    qualified = []
+    watchlist = []
+    rejected = []
+
+    records = (
+        list(
+            scan_result.get(
+                "qualified",
+                [],
+            )
+        )
+        + list(
+            scan_result.get(
+                "watchlist",
+                [],
+            )
+        )
+        + list(
+            scan_result.get(
+                "rejected",
+                [],
+            )
+        )
+    )
+
+    for record in records:
+
+        if not isinstance(
+            record,
+            dict,
+        ):
+            continue
+
+        symbol = (
+            str(
+                record.get(
+                    "symbol",
+                    "",
+                )
+            )
+            .strip()
+            .upper()
+        )
+
+        if not symbol:
+            continue
+
+        service_result = (
+            fundamental_service.get(
+                symbol
+            )
+        )
+
+        evidence = (
+            build_fundamental_evidence(
+                service_result
+            )
+        )
+
+        enriched = (
+            apply_fundamental_overlay(
+                scan_record=record,
+                evidence=evidence,
+            )
+        )
+
+        decision = (
+            str(
+                enriched.get(
+                    "decision",
+                    "",
+                )
+            )
+            .strip()
+            .upper()
+        )
+
+        if decision == "QUALIFIED":
+
+            qualified.append(
+                enriched
+            )
+
+        elif decision == "WATCHLIST":
+
+            watchlist.append(
+                enriched
+            )
+
+        else:
+
+            rejected.append(
+                enriched
+            )
+
+    return {
+        **scan_result,
+
+        "qualified": qualified,
+
+        "watchlist": watchlist,
+
+        "rejected": rejected,
+
+        "qualified_count": len(
+            qualified
+        ),
+
+        "watchlist_count": len(
+            watchlist
+        ),
+
+        "rejected_count": len(
+            rejected
+        ),
+
+        "analyzed_count": (
+            len(
+                qualified
+            )
+            + len(
+                watchlist
+            )
+            + len(
+                rejected
+            )
+        ),
+    }
+
+
 def run_market_scan(
     symbols: list[str],
     capital: float,
@@ -21,6 +166,13 @@ def run_market_scan(
     current_time: datetime | None = None,
     provider: str = "YAHOO",
     providers: list[str] | None = None,
+
+    # Keep False for backward compatibility
+    # until all company financial schemas
+    # (bank/NBFC/insurance) are supported.
+    use_fundamentals: bool = False,
+
+    fundamental_service=None,
 ) -> dict:
 
     if not isinstance(
@@ -108,9 +260,7 @@ def run_market_scan(
 
         return {
             "qualified": [],
-
             "watchlist": [],
-
             "rejected": [],
 
             "blocked": (
@@ -118,9 +268,7 @@ def run_market_scan(
             ),
 
             "qualified_count": 0,
-
             "watchlist_count": 0,
-
             "rejected_count": 0,
 
             "blocked_count": len(
@@ -148,10 +296,23 @@ def run_market_scan(
                     ),
                 )
             ),
+
+            "next_session": {
+                "ready": [],
+                "watch": [],
+                "avoid": [],
+                "no_setup": [],
+                "blocked": [],
+                "ready_count": 0,
+                "watch_count": 0,
+                "avoid_count": 0,
+                "no_setup_count": 0,
+                "blocked_count": 0,
+            },
         }
 
     # =================================================
-    # 3. Prepare Independent Per-Stock Inputs
+    # 3. Prepare Per-Stock Inputs
     # =================================================
 
     stocks = []
@@ -189,13 +350,6 @@ def run_market_scan(
                 )
             ),
 
-            # IMPORTANT:
-            # Old tests/builders did not contain
-            # market_session.
-            #
-            # CLOSED is a safe backward-compatible
-            # default because it never converts a
-            # missing live quote into a live scan.
             "market_session": (
                 item.get(
                     "market_session",
@@ -209,7 +363,6 @@ def run_market_scan(
                 )
             ),
 
-            # Provider provenance
             "stock_provider": (
                 item.get(
                     "stock_provider"
@@ -234,7 +387,6 @@ def run_market_scan(
                 )
             ),
 
-            # Source timestamps
             "stock_latest_timestamp": (
                 item.get(
                     "stock_latest_timestamp"
@@ -253,7 +405,6 @@ def run_market_scan(
                 )
             ),
 
-            # Fetch timestamps
             "stock_fetched_at": (
                 item.get(
                     "stock_fetched_at"
@@ -284,7 +435,7 @@ def run_market_scan(
         )
 
     # =================================================
-    # 4. Run Scanner
+    # 4. Technical Scanner
     # =================================================
 
     scan_result = (
@@ -295,6 +446,27 @@ def run_market_scan(
         )
     )
 
+    # =================================================
+    # 5. Fundamental Validation Layer
+    # =================================================
+
+    if use_fundamentals:
+
+        if fundamental_service is None:
+
+            fundamental_service = (
+                FundamentalService()
+            )
+
+        scan_result = (
+            _apply_fundamentals(
+                scan_result=scan_result,
+                fundamental_service=(
+                    fundamental_service
+                ),
+            )
+        )
+
     scanner_blocked = (
         scan_result.get(
             "blocked",
@@ -303,7 +475,7 @@ def run_market_scan(
     )
 
     # =================================================
-    # 5. Combine Data + Analysis Blocks
+    # 6. Combine Blocks
     # =================================================
 
     all_blocked = (
@@ -314,9 +486,9 @@ def run_market_scan(
             scanner_blocked
         )
     )
-   
-        # =================================================
-    # 6. Build Closed-Market Next Session Plans
+
+    # =================================================
+    # 7. Next Session Plan
     # =================================================
 
     analyzed_records = (
@@ -342,13 +514,17 @@ def run_market_scan(
 
     closed_records = [
         record
-        for record in analyzed_records
+
+        for record
+        in analyzed_records
+
         if str(
             record.get(
                 "market_session",
                 "",
             )
         ).strip().upper()
+
         in {
             "CLOSED",
             "POST_CLOSE",
@@ -360,10 +536,9 @@ def run_market_scan(
             closed_records
         )
     )
-   
-   
+
     # =================================================
-    # 6. Final Result
+    # 8. Final Result
     # =================================================
 
     return {
@@ -437,8 +612,6 @@ def run_market_scan(
             )
         ),
 
-        "next_session": next_session,
-
         "builder_blocked_count": (
             build_result.get(
                 "blocked_count",
@@ -446,5 +619,15 @@ def run_market_scan(
                     builder_blocked
                 ),
             )
+        ),
+
+        "fundamentals_enabled": (
+            bool(
+                use_fundamentals
+            )
+        ),
+
+        "next_session": (
+            next_session
         ),
     }

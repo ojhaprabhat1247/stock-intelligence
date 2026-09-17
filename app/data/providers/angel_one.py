@@ -13,6 +13,10 @@ from SmartApi import SmartConnect
 from app.config.settings import AngelOneSettings
 from app.data.providers.base import MarketDataProvider
 
+from app.data.providers.angel_instrument_master import (
+    AngelInstrumentMaster,
+    AngelInstrumentMasterError,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -99,6 +103,7 @@ class AngelOneProvider(MarketDataProvider):
         settings: AngelOneSettings | None = None,
         client: Any | None = None,
         *,
+        instrument_master: AngelInstrumentMaster | None = None,
         max_retries: int = 3,
         retry_backoff_seconds: float = 0.5,
         chunk_pause_seconds: float = 0.10,
@@ -106,7 +111,9 @@ class AngelOneProvider(MarketDataProvider):
         now_fn: Callable[[], datetime] | None = None,
     ) -> None:
         if max_retries < 1:
-            raise ValueError("max_retries must be at least 1.")
+            raise ValueError(
+                "max_retries must be at least 1."
+            )
 
         if retry_backoff_seconds < 0:
             raise ValueError(
@@ -121,14 +128,15 @@ class AngelOneProvider(MarketDataProvider):
         self._settings = settings
         self._client = client
 
-        # A caller-supplied client may already be usable for REST tests/calls,
-        # but it does not prove that we possess WebSocket credentials.
+        # A caller-supplied client may already be usable for REST
+        # tests/calls, but it does not prove that we possess
+        # WebSocket credentials.
         self._authenticated = client is not None
 
         self._jwt_token: str | None = None
         self._feed_token: str | None = None
         self._refresh_token: str | None = None
-        
+
         self._max_retries = max_retries
         self._retry_backoff_seconds = retry_backoff_seconds
         self._chunk_pause_seconds = chunk_pause_seconds
@@ -137,6 +145,24 @@ class AngelOneProvider(MarketDataProvider):
         self._now_fn = now_fn or (
             lambda: datetime.now(IST)
         )
+
+        # Production provider:
+        # use the official Angel instrument master.
+        #
+        # Injected client:
+        # preserve deterministic/unit-test behaviour and do not
+        # accidentally perform a real instrument-master download.
+        #
+        # Tests that specifically exercise instrument-master
+        # integration can explicitly inject instrument_master.
+        if instrument_master is not None:
+            self._instrument_master = instrument_master
+
+        elif client is None:
+            self._instrument_master = AngelInstrumentMaster()
+
+        else:
+            self._instrument_master = None
 
         self._symbol_cache: dict[
             tuple[str, str],
@@ -362,10 +388,10 @@ class AngelOneProvider(MarketDataProvider):
                 "Ticker cannot be empty."
             )
 
-        # Index aliases are resolved from Angel One's published spot-index
-        # registry. Do not send Yahoo-style aliases such as ^CNXIT or
-        # ^NSEBANK to searchScrip(); real SmartAPI validation showed those
-        # requests fail with "Scrip not found".
+        # =================================================
+        # 1. Static index aliases
+        # =================================================
+
         mapped_index = _ANGEL_INDEX_MAPPINGS.get(
             normalized_ticker
         )
@@ -373,14 +399,22 @@ class AngelOneProvider(MarketDataProvider):
         if mapped_index is not None:
             return mapped_index
 
-        exchange, base_symbol = (
-            self._normalize_ticker(ticker)
+        # =================================================
+        # 2. Normalize ticker
+        # =================================================
+
+        exchange, base_symbol = self._normalize_ticker(
+            ticker
         )
 
         cache_key = (
             exchange,
             base_symbol,
         )
+
+        # =================================================
+        # 3. Existing symbol cache
+        # =================================================
 
         cached = self._symbol_cache.get(
             cache_key
@@ -395,88 +429,233 @@ class AngelOneProvider(MarketDataProvider):
                 symboltoken,
             )
 
+        # Keep the original master failure so a final
+        # fail-closed error can retain useful context.
+        instrument_master_error: Exception | None = None
+
+        # =================================================
+        # 4. Official Angel Instrument Master
+        #
+        # Production uses this deterministic resolver first.
+        #
+        # If a client was injected without an explicitly
+        # injected instrument master, this block is skipped.
+        # That keeps FakeAngelClient tests isolated from the
+        # real network.
+        # =================================================
+
+        if self._instrument_master is not None:
+            try:
+                instrument = (
+                    self._instrument_master.resolve_cash_equity(
+                        exchange,
+                        base_symbol,
+                    )
+                )
+
+            except (
+                AngelInstrumentMasterError,
+                ValueError,
+            ) as exc:
+                instrument_master_error = exc
+
+            else:
+                tradingsymbol = str(
+                    instrument.tradingsymbol
+                ).strip()
+
+                symboltoken = str(
+                    instrument.symboltoken
+                ).strip()
+
+                if not tradingsymbol or not symboltoken:
+                    raise ValueError(
+                        f"Unable to resolve {ticker} "
+                        f"to one unambiguous "
+                        f"cash-equity instrument."
+                    )
+
+                self._symbol_cache[
+                    cache_key
+                ] = (
+                    tradingsymbol,
+                    symboltoken,
+                )
+
+                return (
+                    exchange,
+                    tradingsymbol,
+                    symboltoken,
+                )
+
+        # =================================================
+        # 5. Controlled SmartAPI searchScrip fallback
+        # =================================================
+
         self._ensure_authenticated()
 
-        response = self._call_with_retry(
-            "symbol search",
-            self._client.searchScrip,
-            exchange,
-            base_symbol,
+        eq_symbol = (
+            f"{base_symbol}-EQ"
         )
 
-        if (
-            not isinstance(response, dict)
-            or response.get("status") is not True
-        ):
-            message = (
-                response.get("message")
-                if isinstance(response, dict)
-                else "Invalid response"
+        def search(
+            search_text: str,
+        ) -> list[dict]:
+
+            response = self._call_with_retry(
+                "symbol search",
+                self._client.searchScrip,
+                exchange,
+                search_text,
             )
 
-            raise RuntimeError(
-                f"Angel One symbol search failed "
-                f"for {ticker}: {message}"
-            )
-
-        results = response.get("data") or []
-
-        if not results:
-            raise ValueError(
-                f"No Angel One instrument found "
-                f"for ticker {ticker}."
-            )
-
-        valid_items = []
-
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-
-            item_exchange = str(
-                item.get("exchange", "")
-            ).strip().upper()
-
-            tradingsymbol = str(
-                item.get("tradingsymbol", "")
-            ).strip().upper()
-
-            symboltoken = str(
-                item.get("symboltoken", "")
-            ).strip()
-
-            if (
-                item_exchange == exchange
-                and tradingsymbol
-                and symboltoken
+            if not isinstance(
+                response,
+                dict,
             ):
-                valid_items.append(item)
+                return []
 
-        if not valid_items:
-            raise ValueError(
-                f"No valid Angel One instrument "
-                f"found for {ticker}."
+            if response.get(
+                "status"
+            ) is not True:
+                return []
+
+            results = (
+                response.get(
+                    "data"
+                )
+                or []
             )
 
-        # Cash-equity priority:
-        # RELIANCE.NS -> RELIANCE-EQ
-        eq_symbol = f"{base_symbol}-EQ"
+            if not isinstance(
+                results,
+                list,
+            ):
+                return []
 
-        exact_eq = [
-            item
-            for item in valid_items
-            if str(
-                item.get("tradingsymbol", "")
-            ).strip().upper() == eq_symbol
-        ]
+            valid_items: list[dict] = []
 
-        exact_plain = [
-            item
-            for item in valid_items
-            if str(
-                item.get("tradingsymbol", "")
-            ).strip().upper() == base_symbol
-        ]
+            for item in results:
+                if not isinstance(
+                    item,
+                    dict,
+                ):
+                    continue
+
+                item_exchange = str(
+                    item.get(
+                        "exchange",
+                        "",
+                    )
+                ).strip().upper()
+
+                tradingsymbol = str(
+                    item.get(
+                        "tradingsymbol",
+                        "",
+                    )
+                ).strip().upper()
+
+                symboltoken = str(
+                    item.get(
+                        "symboltoken",
+                        "",
+                    )
+                ).strip()
+
+                if (
+                    item_exchange == exchange
+                    and tradingsymbol
+                    and symboltoken
+                ):
+                    valid_items.append(
+                        item
+                    )
+
+            return valid_items
+
+        def exact_candidates(
+            items: list[dict],
+        ) -> tuple[
+            list[dict],
+            list[dict],
+        ]:
+
+            exact_eq = [
+                item
+                for item in items
+                if str(
+                    item.get(
+                        "tradingsymbol",
+                        "",
+                    )
+                ).strip().upper()
+                == eq_symbol
+            ]
+
+            exact_plain = [
+                item
+                for item in items
+                if str(
+                    item.get(
+                        "tradingsymbol",
+                        "",
+                    )
+                ).strip().upper()
+                == base_symbol
+            ]
+
+            return (
+                exact_eq,
+                exact_plain,
+            )
+
+        # =================================================
+        # 6. First controlled SmartAPI search
+        # =================================================
+
+        valid_items = search(
+            base_symbol
+        )
+
+        exact_eq, exact_plain = (
+            exact_candidates(
+                valid_items
+            )
+        )
+
+        # =================================================
+        # 7. NSE -EQ controlled fallback
+        #
+        # Only retry with -EQ when the first search returned
+        # no usable instruments at all.
+        # =================================================
+
+        if (
+            len(exact_eq) != 1
+            and len(exact_plain) != 1
+            and exchange == "NSE"
+            and not valid_items
+        ):
+            fallback_items = search(
+                eq_symbol
+            )
+
+            valid_items.extend(
+                fallback_items
+            )
+
+            exact_eq, exact_plain = (
+                exact_candidates(
+                    valid_items
+                )
+            )
+
+        # =================================================
+        # 8. Exact SmartAPI selection
+        # =================================================
+
+        selected = None
 
         if len(exact_eq) == 1:
             selected = exact_eq[0]
@@ -484,19 +663,37 @@ class AngelOneProvider(MarketDataProvider):
         elif len(exact_plain) == 1:
             selected = exact_plain[0]
 
-        else:
+        # Multiple/ambiguous/non-exact results must never be
+        # guessed.
+        if selected is None:
             raise ValueError(
                 f"Unable to resolve {ticker} "
-                f"to one unambiguous cash-equity instrument."
-            )
+                f"to one unambiguous "
+                f"cash-equity instrument."
+            ) from instrument_master_error
 
         tradingsymbol = str(
-            selected["tradingsymbol"]
+            selected[
+                "tradingsymbol"
+            ]
         ).strip()
 
         symboltoken = str(
-            selected["symboltoken"]
+            selected[
+                "symboltoken"
+            ]
         ).strip()
+
+        if not tradingsymbol or not symboltoken:
+            raise ValueError(
+                f"Unable to resolve {ticker} "
+                f"to one unambiguous "
+                f"cash-equity instrument."
+            )
+
+        # =================================================
+        # 9. Cache successful resolution
+        # =================================================
 
         self._symbol_cache[
             cache_key
