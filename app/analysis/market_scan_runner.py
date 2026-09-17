@@ -21,6 +21,20 @@ from app.fundamentals.fundamental_service import (
     FundamentalService,
 )
 
+from app.analysis.decision_engine import (
+    DECISION_MODEL_VERSION,
+    apply_decision_engine,
+)
+
+from app.analysis.catalyst_adapter import (
+    financial_history_to_catalyst_events,
+)
+
+from app.analysis.catalyst_engine import (
+    analyze_catalysts,
+)
+
+
 
 def _apply_fundamentals(
     scan_result: dict,
@@ -93,6 +107,54 @@ def _apply_fundamentals(
             )
         )
 
+        fundamental_history = getattr(
+            service_result,
+            "history",
+            None,
+        )
+
+        catalyst_events = (
+            financial_history_to_catalyst_events(
+                fundamental_history
+            )
+        )
+
+        catalyst_result = (
+            analyze_catalysts(
+                catalyst_events
+            )
+        )
+
+        enriched[
+            "catalyst_evidence"
+        ] = (
+            catalyst_result
+            .as_decision_evidence()
+        )
+
+        enriched[
+            "catalyst_analysis"
+        ] = {
+            "available": (
+                catalyst_result.available
+            ),
+            "score": (
+                catalyst_result.score
+            ),
+            "state": (
+                catalyst_result.state
+            ),
+            "confidence": (
+                catalyst_result.confidence
+            ),
+            "reasons": (
+                catalyst_result.reasons
+            ),
+            "metadata": (
+                catalyst_result.metadata
+            ),
+        }
+
         decision = (
             str(
                 enriched.get(
@@ -103,6 +165,8 @@ def _apply_fundamentals(
             .strip()
             .upper()
         )
+
+        
 
         if decision == "QUALIFIED":
 
@@ -153,6 +217,61 @@ def _apply_fundamentals(
             + len(
                 rejected
             )
+        ),
+    }
+
+def _apply_decision_engine(
+    scan_result: dict,
+) -> dict:
+
+    qualified = []
+    watchlist = []
+    rejected = []
+
+    for bucket_name, destination in (
+        ("qualified", qualified),
+        ("watchlist", watchlist),
+        ("rejected", rejected),
+    ):
+        records = scan_result.get(
+            bucket_name,
+            [],
+        )
+
+        for record in records:
+
+            if not isinstance(
+                record,
+                dict,
+            ):
+                continue
+
+            destination.append(
+                apply_decision_engine(
+                record,
+                catalyst_evidence=record.get(
+                    "catalyst_evidence"
+                ),
+                news_evidence=record.get(
+                    "news_evidence"
+                ),
+                valuation_evidence=record.get(
+                    "valuation_evidence"
+                ),
+            )
+        )
+
+    return {
+        **scan_result,
+
+        "qualified": qualified,
+        "watchlist": watchlist,
+        "rejected": rejected,
+
+        "decision_engine_enabled": True,
+
+        "decision_model_version": (
+            DECISION_MODEL_VERSION
         ),
     }
 
@@ -466,7 +585,17 @@ def run_market_scan(
                 ),
             )
         )
+    
+        # =================================================
+    # 6. Production Multi-Channel Decision Engine
+    # =================================================
 
+    scan_result = (
+        _apply_decision_engine(
+            scan_result
+        )
+    )
+    
     scanner_blocked = (
         scan_result.get(
             "blocked",

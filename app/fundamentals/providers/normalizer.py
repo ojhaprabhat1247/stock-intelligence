@@ -64,6 +64,8 @@ def normalize_financial_number(value: Any) -> float | None:
     cleaned = (
         cleaned.replace(",", "")
         .replace("₹", "")
+        .replace("â‚¹", "")
+        .replace("Ã¢â€šÂ¹", "")
         .replace("Rs.", "")
         .replace("Rs", "")
         .replace("INR", "")
@@ -161,7 +163,13 @@ def _normalize_period(raw: RawFinancialPeriod) -> FinancialPeriod:
         revenue=normalize_financial_number(raw.revenue),
         ebitda=normalize_financial_number(raw.ebitda),
         ebit=normalize_financial_number(raw.ebit),
+        ebitda_provenance=(str(raw.ebitda_provenance).strip() if raw.ebitda_provenance is not None else None),
+        ebit_provenance=(str(raw.ebit_provenance).strip() if raw.ebit_provenance is not None else None),
+        pbt=normalize_financial_number(raw.pbt),
         pat=normalize_financial_number(raw.pat),
+        adjusted_pat=normalize_financial_number(raw.adjusted_pat),
+        tax_expense=normalize_financial_number(raw.tax_expense),
+        exceptional_items=normalize_financial_number(raw.exceptional_items),
         eps=normalize_financial_number(raw.eps),
         total_assets=normalize_financial_number(raw.total_assets),
         total_equity=normalize_financial_number(raw.total_equity),

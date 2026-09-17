@@ -475,6 +475,32 @@ def parse_nse_ixbrl(
             "Net Profit Loss for the period from continuing operations",
             "Profit for the period",
         )
+        
+    tax_q, tax_ytd = _metric_pair(
+        rows,
+        factor,
+        "Tax expense",
+        "Total tax expense",
+        "Income tax expense",
+    )
+
+    exceptional_q, exceptional_ytd = _metric_pair(
+        rows,
+        factor,
+        "Exceptional items",
+        "Exceptional item",
+        "Exceptional items before tax",
+        "Exceptional item before tax",
+    )
+    
+    
+    # Do not fabricate adjusted PAT here. NSE filings can report exceptional
+# Do not fabricate adjusted PAT here. NSE filings can report exceptional
+    # items with different sign conventions and either pre-tax or post-tax
+    # semantics. Preserve the verified raw components and keep adjusted PAT
+    # unavailable until the filing semantics are explicitly known.
+    adjusted_pat_q = None
+    adjusted_pat_ytd = None
 
     eps_q, eps_ytd = _plain_pair(
         rows,
@@ -641,7 +667,19 @@ def parse_nse_ixbrl(
         revenue=revenue_q,
         ebitda=ebitda_q,
         ebit=ebit_q,
+        ebitda_provenance=(
+            "DERIVED_PBT_PLUS_FINANCE_COST_PLUS_DEPRECIATION"
+            if ebitda_q is not None else None
+        ),
+        ebit_provenance=(
+            "DERIVED_PBT_PLUS_FINANCE_COST"
+            if ebit_q is not None else None
+        ),
+        pbt=pbt_q,
         pat=pat_q,
+        adjusted_pat=adjusted_pat_q,
+        tax_expense=tax_q,
+        exceptional_items=exceptional_q,
         eps=eps_q,
         interest_expense=finance_q,
     )
@@ -670,7 +708,19 @@ def parse_nse_ixbrl(
             revenue=revenue_ytd,
             ebitda=ebitda_ytd,
             ebit=ebit_ytd,
+            ebitda_provenance=(
+                "DERIVED_PBT_PLUS_FINANCE_COST_PLUS_DEPRECIATION"
+                if ebitda_ytd is not None else None
+            ),
+            ebit_provenance=(
+                "DERIVED_PBT_PLUS_FINANCE_COST"
+                if ebit_ytd is not None else None
+            ),
+            pbt=pbt_ytd,
             pat=pat_ytd,
+            adjusted_pat=adjusted_pat_ytd,
+            tax_expense=tax_ytd,
+            exceptional_items=exceptional_ytd,
             eps=eps_ytd,
             total_assets=total_assets,
             total_equity=total_equity,

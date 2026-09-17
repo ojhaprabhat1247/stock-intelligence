@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
 
 
@@ -12,7 +13,13 @@ class FinancialPeriod:
     revenue: Optional[float] = None
     ebitda: Optional[float] = None
     ebit: Optional[float] = None
+    ebitda_provenance: Optional[str] = None
+    ebit_provenance: Optional[str] = None
+    pbt: Optional[float] = None
     pat: Optional[float] = None
+    adjusted_pat: Optional[float] = None
+    tax_expense: Optional[float] = None
+    exceptional_items: Optional[float] = None
     eps: Optional[float] = None
 
     # Balance sheet
@@ -48,7 +55,7 @@ class FundamentalHistory:
     quarterly: tuple[FinancialPeriod, ...] = ()
 
     source: Optional[str] = None
-    source_timestamp: Optional[str] = None
+    source_timestamp: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -219,4 +226,4 @@ class FundamentalAnalysis:
     warnings: tuple[str, ...] = ()
 
     source: Optional[str] = None
-    source_timestamp: Optional[str] = None
+    source_timestamp: Optional[datetime] = None

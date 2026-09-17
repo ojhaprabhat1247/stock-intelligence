@@ -21,6 +21,11 @@ class FundamentalServiceResult:
 
     analysis: Any | None = None
 
+    # Preserve normalized official history so other
+    # intelligence engines can reuse the same verified
+    # fetch without making another NSE request.
+    history: Any | None = None
+
     source: str | None = None
     source_timestamp: Any | None = None
 
@@ -35,6 +40,8 @@ class FundamentalService:
     - failures never become positive fundamental evidence
     - results are cached for the current scan
     - one bad company must not crash the entire market scan
+    - normalized history is exposed for downstream
+      intelligence such as verified result catalysts
     """
 
     def __init__(
@@ -58,20 +65,12 @@ class FundamentalService:
     def _normalize_symbol(
         symbol: str,
     ) -> str:
-
-        if not isinstance(
-            symbol,
-            str,
-        ):
+        if not isinstance(symbol, str):
             raise ValueError(
                 "symbol must be a string"
             )
 
-        symbol = (
-            symbol
-            .strip()
-            .upper()
-        )
+        symbol = symbol.strip().upper()
 
         if not symbol:
             raise ValueError(
@@ -84,7 +83,6 @@ class FundamentalService:
         self,
         symbol: str,
     ) -> FundamentalServiceResult:
-
         symbol = self._normalize_symbol(
             symbol
         )
@@ -103,78 +101,46 @@ class FundamentalService:
                 )
             )
 
-            history = (
-                provider_result.history
+            history = provider_result.history
+
+            analysis = analyze_fundamentals(
+                history
             )
 
-            analysis = (
-                analyze_fundamentals(
-                    history
-                )
-            )
-
-            result = (
-                FundamentalServiceResult(
-                    symbol=symbol,
-
-                    status="AVAILABLE",
-
-                    analysis=analysis,
-
-                    source=(
-                        history.source
-                    ),
-
-                    source_timestamp=(
-                        history.source_timestamp
-                    ),
-
-                    error=None,
-                )
+            result = FundamentalServiceResult(
+                symbol=symbol,
+                status="AVAILABLE",
+                analysis=analysis,
+                history=history,
+                source=history.source,
+                source_timestamp=(
+                    history.source_timestamp
+                ),
+                error=None,
             )
 
         except FundamentalProviderError as error:
-
-            result = (
-                FundamentalServiceResult(
-                    symbol=symbol,
-
-                    status="UNAVAILABLE",
-
-                    error=str(
-                        error
-                    ),
-                )
+            result = FundamentalServiceResult(
+                symbol=symbol,
+                status="UNAVAILABLE",
+                error=str(error),
             )
 
         except Exception as error:
-
-            # Fail safely.
-            # Unexpected parser/provider problems
-            # must never generate fake positive
-            # fundamental evidence.
-
-            result = (
-                FundamentalServiceResult(
-                    symbol=symbol,
-
-                    status="ERROR",
-
-                    error=(
-                        f"{type(error).__name__}: "
-                        f"{error}"
-                    ),
-                )
+            result = FundamentalServiceResult(
+                symbol=symbol,
+                status="ERROR",
+                error=(
+                    f"{type(error).__name__}: "
+                    f"{error}"
+                ),
             )
 
-        self._cache[
-            symbol
-        ] = result
+        self._cache[symbol] = result
 
         return result
 
     def clear_cache(
         self,
     ) -> None:
-
         self._cache.clear()

@@ -22,7 +22,13 @@ class RawFinancialPeriod:
     revenue: Any = None
     ebitda: Any = None
     ebit: Any = None
+    ebitda_provenance: Any = None
+    ebit_provenance: Any = None
+    pbt: Any = None
     pat: Any = None
+    adjusted_pat: Any = None
+    tax_expense: Any = None
+    exceptional_items: Any = None
     eps: Any = None
 
     total_assets: Any = None
