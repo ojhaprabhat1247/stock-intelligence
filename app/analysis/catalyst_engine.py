@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable
 
 
-CATALYST_MODEL_VERSION = "catalyst-v1.2"
+CATALYST_MODEL_VERSION = "catalyst-v1.3"
 
 POSITIVE = "POSITIVE"
 NEGATIVE = "NEGATIVE"
@@ -275,6 +275,7 @@ def analyze_catalysts(
 
     signed_strength = 0.0
     total_strength = 0.0
+    confidence_weighted_strength = 0.0
     directional_strength = 0.0
 
     positive_strength = 0.0
@@ -346,6 +347,7 @@ def analyze_catalysts(
         total_strength += (
             effective_strength
         )
+        confidence_weighted_strength += effective_strength * source_confidence
 
         if direction_value != 0.0:
             directional_strength += (
@@ -469,6 +471,13 @@ def analyze_catalysts(
     evidence_confidence = _clamp(
         total_strength * 100.0
     )
+    # More events cannot raise confidence above their weighted source quality.
+    # This remains a heuristic evidence score, never a price probability.
+    source_quality_ceiling = (
+        100.0 * confidence_weighted_strength / total_strength
+        if total_strength > 0.0 else 0.0
+    )
+    evidence_confidence = min(evidence_confidence, source_quality_ceiling)
 
     # Contradictory directional evidence should reduce
     # confidence even when total event volume is high.
@@ -522,6 +531,8 @@ def analyze_catalysts(
         ),
         reasons=reasons,
         metadata={
+            "confidence_kind": "HEURISTIC_EVIDENCE_QUALITY",
+            "prediction_probability": None,
             "model_version": (
                 CATALYST_MODEL_VERSION
             ),

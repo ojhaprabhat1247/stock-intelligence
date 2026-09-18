@@ -415,7 +415,7 @@ def test_catalyst_model_version_is_auditable():
         == CATALYST_MODEL_VERSION
     )
 
-    assert CATALYST_MODEL_VERSION == "catalyst-v1.2"
+    assert CATALYST_MODEL_VERSION == "catalyst-v1.3"
 
 
 def test_score_and_confidence_are_always_bounded():
