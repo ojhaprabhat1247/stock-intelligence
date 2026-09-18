@@ -491,3 +491,42 @@ def test_decision_runner_handles_missing_optional_evidence(
             None,
         )
     ]
+
+
+def test_unified_runner_calls_catalyst_engine_once_and_preserves_fundamentals(monkeypatch):
+    import app.analysis.unified_catalyst as unified
+    from app.catalysts.schemas import RawAnnouncement
+    calls = []
+    original = unified.analyze_catalysts
+    def score(events, **kwargs):
+        calls.append(tuple(events))
+        return original(events, **kwargs)
+    monkeypatch.setattr(unified, "analyze_catalysts", score)
+    class Announcements:
+        def get(self, symbol):
+            return [RawAnnouncement(symbol, "NSE", "Bagging/Receiving of orders/contracts",
+                                    SOURCE_TIME, description="Received orders worth Rs 900 crore.")]
+    service = FakeFundamentalService("SUPPORTIVE")
+    result = _apply_fundamentals(_scan_result(), service,
+        catalyst_service=unified.UnifiedCatalystService(Announcements()))
+    record = result["qualified"][0]
+    assert len(calls) == 1
+    assert {e.metadata["source_channel"] for e in calls[0]} == {"RESULTS", "NSE_ANNOUNCEMENT"}
+    assert record["catalyst_evidence"]["metadata"]["event_count"] == 2
+    # Reusing results history does not rewrite the fundamental service's analysis.
+    assert service.get("RELIANCE").analysis.score.total_score == 80.0
+
+
+def test_failed_fundamental_provider_does_not_abort_announcement_path():
+    from app.analysis.unified_catalyst import UnifiedCatalystService
+    from app.catalysts.schemas import RawAnnouncement
+    class Failed:
+        def get(self, symbol):
+            raise RuntimeError("unavailable")
+    class Announcements:
+        def get(self, symbol):
+            return [RawAnnouncement(symbol, "NSE", "Bagging/Receiving of orders/contracts", SOURCE_TIME)]
+    result = _apply_fundamentals(_scan_result(), Failed(),
+        catalyst_service=UnifiedCatalystService(Announcements()))
+    records = result["qualified"] + result["watchlist"] + result["rejected"]
+    assert records[0]["catalyst_evidence"]["available"] is True

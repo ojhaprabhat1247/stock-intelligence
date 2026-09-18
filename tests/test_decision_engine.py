@@ -593,5 +593,19 @@ def test_decision_engine_is_versioned():
 
     assert (
         result["policy_version"]
-        == "policy-v2.0"
+        == "policy-v2.1-fixed-weights"
     )
+
+
+def test_unified_strong_catalyst_cannot_bypass_risk_veto():
+    record = _base_record()
+    record["trade_plan"] = {"status": "WAIT_FOR_STRUCTURE", "reason": "NO_VALID_STOP"}
+    from app.analysis.unified_catalyst import aggregate_catalysts, SourceBatch
+    from app.analysis.catalyst_engine import CatalystEvent
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    evidence = aggregate_catalysts((SourceBatch("RESULTS", (
+        CatalystEvent("r", "RESULTS", "POSITIVE", 100, 100, now),)),), as_of=now)
+    result = build_decision_engine_result(record, catalyst_evidence=evidence.as_decision_evidence())
+    assert result["decision_state"] == NO_VALID_SETUP
+    assert "RISK" in result["vetoes"]

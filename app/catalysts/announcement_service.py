@@ -51,12 +51,14 @@ class AnnouncementAudit:
 
     deduplicated_count: int = 0
     catalyst_event_count: int = 0
+    pre_enrichment_duplicate_count: int = 0
 
     def as_dict(
         self,
     ) -> dict[str, int | str]:
 
         return {
+            "pre_enrichment_duplicate_count": self.pre_enrichment_duplicate_count,
             "service_version": (
                 ANNOUNCEMENT_SERVICE_VERSION
             ),
@@ -151,6 +153,8 @@ class AnnouncementService:
         enrichment_success_count = 0
         enrichment_failure_count = 0
         enrichment_value_found_count = 0
+        pre_enrichment_duplicate_count = 0
+        seen_records = set()
 
         classified: list[
             ClassifiedAnnouncement
@@ -173,6 +177,19 @@ class AnnouncementService:
             ):
                 malformed_count += 1
                 continue
+
+            # Only identical normalized records are dropped before attachment work.
+            # Similar titles or distinct dated/ref/URL disclosures are not equivalent.
+            record_key = (
+                normalized.announcement_id, normalized.exchange,
+                normalized.announcement_time, normalized.title,
+                normalized.normalized_text, normalized.attachment_url,
+                normalized.category, normalized.subcategory,
+            )
+            if record_key in seen_records:
+                pre_enrichment_duplicate_count += 1
+                continue
+            seen_records.add(record_key)
 
             if is_results_related(
                 normalized
@@ -376,6 +393,7 @@ class AnnouncementService:
         )
 
         audit = AnnouncementAudit(
+            pre_enrichment_duplicate_count=pre_enrichment_duplicate_count,
             raw_count=raw_count,
             malformed_count=malformed_count,
             excluded_results_count=(

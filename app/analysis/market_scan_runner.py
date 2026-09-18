@@ -19,6 +19,7 @@ from app.analysis.fundamental_evidence import (
 
 from app.fundamentals.fundamental_service import (
     FundamentalService,
+    FundamentalServiceResult,
 )
 
 from app.analysis.decision_engine import (
@@ -26,19 +27,15 @@ from app.analysis.decision_engine import (
     apply_decision_engine,
 )
 
-from app.analysis.catalyst_adapter import (
-    financial_history_to_catalyst_events,
-)
-
-from app.analysis.catalyst_engine import (
-    analyze_catalysts,
-)
+from app.analysis.unified_catalyst import UnifiedCatalystService
 
 
 
 def _apply_fundamentals(
     scan_result: dict,
     fundamental_service,
+    catalyst_service=None,
+    catalyst_as_of=None,
 ) -> dict:
 
     qualified = []
@@ -88,11 +85,11 @@ def _apply_fundamentals(
         if not symbol:
             continue
 
-        service_result = (
-            fundamental_service.get(
-                symbol
-            )
-        )
+        try:
+            service_result = fundamental_service.get(symbol)
+        except Exception as error:
+            service_result = FundamentalServiceResult(
+                symbol=symbol, status="UNAVAILABLE", error=type(error).__name__)
 
         evidence = (
             build_fundamental_evidence(
@@ -113,16 +110,9 @@ def _apply_fundamentals(
             None,
         )
 
-        catalyst_events = (
-            financial_history_to_catalyst_events(
-                fundamental_history
-            )
-        )
-
         catalyst_result = (
-            analyze_catalysts(
-                catalyst_events
-            )
+            (catalyst_service or UnifiedCatalystService()).analyze(
+                symbol, fundamental_history, as_of=catalyst_as_of)
         )
 
         enriched[
@@ -292,7 +282,13 @@ def run_market_scan(
     use_fundamentals: bool = False,
 
     fundamental_service=None,
+    use_announcements: bool = False,
+    catalyst_service=None,
+    deep_attachments: bool = False,
 ) -> dict:
+
+    if deep_attachments and (not isinstance(symbols, list) or len(symbols) != 1):
+        raise ValueError("Deep attachments require an explicit single-stock scan.")
 
     if not isinstance(
         symbols,
@@ -569,6 +565,19 @@ def run_market_scan(
     # 5. Fundamental Validation Layer
     # =================================================
 
+    if catalyst_service is None:
+        if use_announcements:
+            from app.catalysts.providers.nse_announcements import NSEAnnouncementProvider
+            from app.catalysts.providers.nse_transport import NSEAnnouncementTransport
+            from app.catalysts.announcement_service import AnnouncementService
+            from app.catalysts.attachment_enrichment import AttachmentEnrichmentService
+            catalyst_service = UnifiedCatalystService(
+                NSEAnnouncementProvider(transport=NSEAnnouncementTransport()),
+                AnnouncementService(enrichment_service=AttachmentEnrichmentService(),
+                                    enable_attachment_enrichment=deep_attachments))
+        else:
+            catalyst_service = UnifiedCatalystService()
+
     if use_fundamentals:
 
         if fundamental_service is None:
@@ -583,12 +592,22 @@ def run_market_scan(
                 fundamental_service=(
                     fundamental_service
                 ),
+                catalyst_service=catalyst_service,
+                catalyst_as_of=current_time,
             )
         )
     
         # =================================================
     # 6. Production Multi-Channel Decision Engine
     # =================================================
+
+    if not use_fundamentals and use_announcements:
+        for bucket in ("qualified", "watchlist", "rejected"):
+            for record in scan_result.get(bucket, []):
+                result = catalyst_service.analyze(record["symbol"], as_of=current_time,
+                                                  results_state="DISABLED")
+                record["catalyst_evidence"] = result.as_decision_evidence()
+                record["catalyst_analysis"] = result.as_decision_evidence()
 
     scan_result = (
         _apply_decision_engine(

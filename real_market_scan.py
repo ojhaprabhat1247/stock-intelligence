@@ -149,6 +149,8 @@ def parse_arguments():
         ),
     )
 
+    parser.add_argument("--deep-attachments", action="store_true",
+                        help="Enrich order PDFs; requires exactly one selected stock.")
     return parser.parse_args()
 
 
@@ -273,6 +275,8 @@ def main():
         interval=args.interval,
         provider=args.provider,
         use_fundamentals=use_fundamentals,
+        use_announcements=True,
+        deep_attachments=args.deep_attachments,
     )
 
     output_path = save_result(

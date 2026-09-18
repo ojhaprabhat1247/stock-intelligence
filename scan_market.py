@@ -428,6 +428,8 @@ def main():
     period="1y",
     interval="1d",
     provider="ANGEL_ONE",
+    use_announcements=True,
+    deep_attachments=False,
 )
 
     print()

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import requests
 
@@ -16,6 +16,7 @@ TRUSTED_NSE_HOSTS = {
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 DEFAULT_CACHE_SIZE = 64
+MAX_REDIRECTS = 3
 
 ALLOWED_CONTENT_TYPES = {
     "application/pdf",
@@ -147,12 +148,24 @@ class NSEAttachmentFetcher:
             return cached
 
         try:
-            response = self.session.get(
-                url,
-                timeout=self.timeout,
-                stream=True,
-                allow_redirects=True,
-            )
+            target = url
+            visited = set()
+            for hop in range(MAX_REDIRECTS + 1):
+                _validate_url(target)
+                if target in visited:
+                    raise AttachmentFetchError("Attachment redirect loop.")
+                visited.add(target)
+                response = self.session.get(
+                    target, timeout=self.timeout, stream=True, allow_redirects=False)
+                if response.status_code not in {301, 302, 303, 307, 308}:
+                    break
+                location = response.headers.get("Location")
+                response.close()
+                if not location:
+                    raise AttachmentFetchError("Attachment redirect has no Location.")
+                if hop == MAX_REDIRECTS:
+                    raise AttachmentFetchError("Attachment redirect limit exceeded.")
+                target = urljoin(target, location)
         except requests.RequestException as exc:
             raise AttachmentFetchError(
                 f"Attachment request failed: {exc}"

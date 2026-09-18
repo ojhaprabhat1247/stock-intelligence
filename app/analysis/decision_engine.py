@@ -1,4 +1,5 @@
 from __future__ import annotations
+from math import fsum
 
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -29,7 +30,7 @@ LONG_TERM = "LONG_TERM"        # 6-12 months
 
 
 DECISION_MODEL_VERSION = "decision-v2.0"
-DECISION_POLICY_VERSION = "policy-v2.0"
+DECISION_POLICY_VERSION = "policy-v2.1-fixed-weights"
 
 
 # ============================================================
@@ -229,10 +230,16 @@ class HorizonForecast:
 
     reasons: tuple[str, ...] = ()
 
+    channel_audit: Mapping[str, Any] = field(default_factory=dict)
+    observed_evidence_confidence: float = 0.0
+
     def as_dict(self) -> dict:
 
         return {
             "horizon": self.horizon,
+            "scoring_policy": "FIXED_WEIGHT_DIRECTIONAL_ANCHOR_50",
+            "channel_audit": dict(self.channel_audit),
+            "observed_evidence_confidence": self.observed_evidence_confidence,
 
             "score": (
                 round(
@@ -1598,8 +1605,8 @@ def _risk_channel(
 # Later calibration:
 # backtest -> OOS -> walk-forward -> paper/shadow -> approval
 #
-# Missing channels are NOT treated as neutral 50.
-# Their weight is removed from the denominator.
+# Missing channels remain unavailable and contribute zero directional deviation.
+# Their configured weight is never redistributed to other channels.
 #
 # Risk is intentionally NOT included in these weights.
 # Risk is a gate/veto, not a bullish/bearish vote.
@@ -1893,16 +1900,17 @@ def _build_horizon_forecast(
         ]
     )
 
-    total_configured_weight = sum(
+    total_configured_weight = fsum(
         weight
         for weight in weights.values()
         if weight > 0.0
     )
 
-    available_weight = 0.0
-    weighted_score = 0.0
+    channel_audit: dict[str, Any] = {}
 
-    confidence_weighted_sum = 0.0
+    directional_terms = []
+    confidence_terms = []
+    available_weights = []
 
     contributions: dict[
         str,
@@ -1915,6 +1923,21 @@ def _build_horizon_forecast(
         channel_name,
         weight,
     ) in weights.items():
+
+        channel = channels.get(channel_name)
+        effective = _effective_channel_score(channel) if channel is not None else None
+        channel_audit[channel_name] = {
+            "configured_weight": weight,
+            "available": effective is not None,
+            "state": channel.state if effective is not None else "UNAVAILABLE",
+            "raw_score": channel.score if channel is not None else None,
+            "confidence": channel.confidence if channel is not None else None,
+            "effective_score": effective,
+            "directional_contribution": weight * (effective - 50.0) if effective is not None else 0.0,
+            "coverage_contribution": weight if effective is not None else 0.0,
+            "raw_score_coefficient": weight * _clamp(channel.confidence) / 100.0
+                if effective is not None else 0.0,
+        }
 
         if weight <= 0.0:
             continue
@@ -1935,14 +1958,14 @@ def _build_horizon_forecast(
         if effective_score is None:
             continue
 
-        available_weight += weight
+        available_weights.append(weight)
 
-        weighted_score += (
-            effective_score
+        directional_terms.append(
+            (effective_score - 50.0)
             * weight
         )
 
-        confidence_weighted_sum += (
+        confidence_terms.append(
             _clamp(
                 channel.confidence
             )
@@ -1952,10 +1975,14 @@ def _build_horizon_forecast(
         contributions[
             channel_name
         ] = round(
-            effective_score
+            (effective_score - 50.0)
             * weight,
             2,
         )
+
+    available_weight = fsum(available_weights)
+    weighted_score = fsum(directional_terms)
+    confidence_weighted_sum = fsum(confidence_terms)
 
     if (
         available_weight <= 0.0
@@ -1982,6 +2009,7 @@ def _build_horizon_forecast(
             bear_probability=None,
 
             contributions={},
+            channel_audit=channel_audit,
 
             reasons=(
                 "No usable evidence for horizon",
@@ -1989,8 +2017,7 @@ def _build_horizon_forecast(
         )
 
     score = (
-        weighted_score
-        / available_weight
+        50.0 + weighted_score
     )
 
     coverage = (
@@ -2006,12 +2033,9 @@ def _build_horizon_forecast(
 
     # Final confidence is intentionally reduced when evidence
     # coverage is incomplete.
-    forecast_confidence = (
-        evidence_confidence
-        * (
-            coverage / 100.0
-        )
-    )
+    # Algebraically identical to observed confidence * coverage / 100;
+    # avoid an unnecessary divide/multiply round trip at exact thresholds.
+    forecast_confidence = confidence_weighted_sum / total_configured_weight
 
     score = _clamp(
         score
@@ -2076,22 +2100,13 @@ def _build_horizon_forecast(
     return HorizonForecast(
         horizon=horizon,
 
-        score=round(
-            score,
-            2,
-        ),
+        score=score,
 
         outlook=outlook,
 
-        confidence=round(
-            forecast_confidence,
-            2,
-        ),
+        confidence=forecast_confidence,
 
-        evidence_coverage=round(
-            coverage,
-            2,
-        ),
+        evidence_coverage=coverage,
 
         bull_probability=(
             bull_probability
@@ -2108,6 +2123,8 @@ def _build_horizon_forecast(
         contributions=(
             contributions
         ),
+        channel_audit=channel_audit,
+        observed_evidence_confidence=round(evidence_confidence, 2),
 
         reasons=tuple(
             reasons
@@ -2145,10 +2162,10 @@ def _main_intelligence_score(
     dict[str, float],
 ]:
 
-    weighted_sum = 0.0
     available_weight = 0.0
 
-    confidence_sum = 0.0
+    directional_terms = []
+    confidence_terms = []
 
     contributions: dict[
         str,
@@ -2184,8 +2201,8 @@ def _main_intelligence_score(
         if effective_weight <= 0.0:
             continue
 
-        weighted_sum += (
-            forecast.score
+        directional_terms.append(
+            (forecast.score - 50.0)
             * effective_weight
         )
 
@@ -2193,7 +2210,7 @@ def _main_intelligence_score(
             effective_weight
         )
 
-        confidence_sum += (
+        confidence_terms.append(
             forecast.confidence
             * weight
         )
@@ -2201,7 +2218,7 @@ def _main_intelligence_score(
         contributions[
             horizon
         ] = round(
-            forecast.score
+            (forecast.score - 50.0)
             * effective_weight,
             2,
         )
@@ -2215,31 +2232,19 @@ def _main_intelligence_score(
         )
 
     score = (
-        weighted_sum
-        / available_weight
+        50.0 + fsum(directional_terms)
     )
 
     confidence = (
-        confidence_sum
-        / sum(
+        fsum(confidence_terms)
+        / fsum(
             MAIN_HORIZON_WEIGHTS.values()
         )
     )
 
     return (
-        round(
-            _clamp(
-                score
-            ),
-            2,
-        ),
-
-        round(
-            _clamp(
-                confidence
-            ),
-            2,
-        ),
+        _clamp(score),
+        _clamp(confidence),
 
         contributions,
     )
@@ -3166,14 +3171,26 @@ def build_decision_engine_result(
     # --------------------------------------------------------
 
     main_prediction = {
+        "scoring_policy": "FIXED_WEIGHT_CONFIDENCE_DAMPED_DIRECTIONAL_ANCHOR_50",
+        "horizon_audit": {
+            horizon: {
+                "configured_weight": weight,
+                "available": forecasts[horizon].score is not None,
+                "score": forecasts[horizon].score,
+                "confidence": forecasts[horizon].confidence,
+                "effective_coefficient": weight * forecasts[horizon].confidence / 100.0
+                    if forecasts[horizon].score is not None else 0.0,
+                "directional_contribution": horizon_contributions.get(horizon, 0.0),
+            } for horizon, weight in MAIN_HORIZON_WEIGHTS.items()
+        },
         "decision": decision_state,
 
         "reason": decision_reason,
 
-        "score": main_score,
+        "score": round(main_score, 2) if main_score is not None else None,
 
         "confidence": (
-            main_confidence
+            round(main_confidence, 2)
         ),
 
         "short_term": (
@@ -3230,11 +3247,11 @@ def build_decision_engine_result(
 
         # Compatibility with V1 callers.
         "decision_score": (
-            main_score
+            round(main_score, 2) if main_score is not None else None
         ),
 
         "decision_coverage": (
-            short_forecast.evidence_coverage
+            round(short_forecast.evidence_coverage, 2)
         ),
 
         "main_prediction": (
