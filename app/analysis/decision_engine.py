@@ -1,5 +1,5 @@
 from __future__ import annotations
-from math import fsum
+from math import fsum, isfinite
 
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -116,6 +116,8 @@ class DecisionChannel:
         default_factory=dict
     )
 
+    horizon_evidence: Mapping[str, Any] | None = None
+
     def as_dict(self) -> dict:
 
         return {
@@ -146,6 +148,7 @@ class DecisionChannel:
             "metadata": dict(
                 self.metadata
             ),
+            **({"horizons": dict(self.horizon_evidence)} if self.horizon_evidence is not None else {}),
         }
 
 
@@ -1295,12 +1298,37 @@ def _cashflow_prediction(
 # Optional Evidence: News / Catalyst / Valuation
 # ============================================================
 
+def _news_horizon_evidence(evidence):
+    if (not isinstance(evidence, dict) or evidence.get("available") is not True
+            or any(isinstance(evidence.get(k), bool)
+                   or not isinstance(evidence.get(k), (int, float))
+                   or not 0 <= evidence[k] <= 100 or not isfinite(evidence[k])
+                   for k in ("score", "confidence"))):
+        return {"available": False, "score": None, "confidence": 0.0,
+                "state": "UNAVAILABLE"}
+    return {"available": True, "score": evidence["score"],
+            "confidence": evidence["confidence"], "state": "HORIZON_SPECIFIC",
+            "metadata": evidence.get("metadata") if isinstance(evidence.get("metadata"), dict) else {}}
+
+
 def _optional_channel(
     name: str,
     evidence: dict | None,
 ) -> DecisionChannel:
 
     evidence = evidence or {}
+
+    if name == "NEWS" and "horizons" in evidence:
+        horizons = evidence["horizons"]
+        horizons = horizons if isinstance(horizons, dict) else {}
+        horizons = {h: _news_horizon_evidence(horizons.get(h))
+                    for h in (SHORT_TERM, MEDIUM_TERM, LONG_TERM)}
+        return DecisionChannel(
+            name="NEWS", score=None, state="HORIZON_SPECIFIC",
+            confidence=0.0, available=any(isinstance(v, dict) and v.get("available") is True
+                                          for v in horizons.values()),
+            horizon_evidence=horizons,
+            metadata=evidence.get("metadata") if isinstance(evidence.get("metadata"), dict) else {})
 
     if not bool(
         evidence.get(
@@ -1392,6 +1420,11 @@ def _optional_prediction(
     name: str,
     channel: DecisionChannel,
 ) -> IndependentPrediction:
+
+    if channel.horizon_evidence is not None:
+        return IndependentPrediction(source=name, outlook="HORIZON_SPECIFIC",
+            score=None, confidence=0.0, available=channel.available,
+            metadata={**channel.metadata, "horizons": dict(channel.horizon_evidence)})
 
     if not channel.available:
 
@@ -1893,6 +1926,13 @@ def _build_horizon_forecast(
         DecisionChannel,
     ],
 ) -> HorizonForecast:
+
+    news = channels.get("NEWS")
+    if news is not None and news.horizon_evidence is not None:
+        # Presence of the horizon contract disables scalar fallback, including
+        # for missing/malformed horizon entries.
+        evidence = _news_horizon_evidence(news.horizon_evidence.get(horizon))
+        channels = {**channels, "NEWS": _optional_channel("NEWS", evidence)}
 
     weights = (
         HORIZON_WEIGHTS[

@@ -36,6 +36,7 @@ def _apply_fundamentals(
     fundamental_service,
     catalyst_service=None,
     catalyst_as_of=None,
+    evaluation_mode=None,
 ) -> dict:
 
     qualified = []
@@ -110,10 +111,10 @@ def _apply_fundamentals(
             None,
         )
 
-        catalyst_result = (
-            (catalyst_service or UnifiedCatalystService()).analyze(
-                symbol, fundamental_history, as_of=catalyst_as_of)
-        )
+        catalyst_options = ({"mode": evaluation_mode, "evaluation_time": catalyst_as_of}
+                            if evaluation_mode is not None else {"as_of": catalyst_as_of})
+        catalyst_result = (catalyst_service or UnifiedCatalystService()).analyze(
+            symbol, fundamental_history, **catalyst_options)
 
         enriched[
             "catalyst_evidence"
@@ -285,7 +286,19 @@ def run_market_scan(
     use_announcements: bool = False,
     catalyst_service=None,
     deep_attachments: bool = False,
+    news_service=None,
+    evaluation_mode: str | None = None,
+    news_time_boundary=None,
 ) -> dict:
+
+    if evaluation_mode not in (None, "LIVE", "HISTORICAL_REPLAY"):
+        raise ValueError("Unsupported evaluation mode")
+    if evaluation_mode == "HISTORICAL_REPLAY" and current_time is None:
+        raise ValueError("Historical replay requires current_time")
+    # Preserve legacy Catalyst clock semantics for existing callers. New News
+    # callers must explicitly choose their mode when supplying a clock.
+    if news_service is not None and current_time is not None and evaluation_mode is None:
+        raise ValueError("News with current_time requires explicit evaluation_mode")
 
     if deep_attachments and (not isinstance(symbols, list) or len(symbols) != 1):
         raise ValueError("Deep attachments require an explicit single-stock scan.")
@@ -594,6 +607,7 @@ def run_market_scan(
                 ),
                 catalyst_service=catalyst_service,
                 catalyst_as_of=current_time,
+                evaluation_mode=evaluation_mode,
             )
         )
     
@@ -604,10 +618,17 @@ def run_market_scan(
     if not use_fundamentals and use_announcements:
         for bucket in ("qualified", "watchlist", "rejected"):
             for record in scan_result.get(bucket, []):
-                result = catalyst_service.analyze(record["symbol"], as_of=current_time,
-                                                  results_state="DISABLED")
+                catalyst_options = ({"mode": evaluation_mode, "evaluation_time": current_time}
+                                    if evaluation_mode is not None else {"as_of": current_time})
+                result = catalyst_service.analyze(record["symbol"], results_state="DISABLED",
+                                                  **catalyst_options)
                 record["catalyst_evidence"] = result.as_decision_evidence()
                 record["catalyst_analysis"] = result.as_decision_evidence()
+
+    if news_service is not None:
+        from app.news.service import apply_news_overlay
+        scan_result = apply_news_overlay(scan_result, news_service,
+            evaluation_time=current_time, mode=evaluation_mode or "LIVE", boundary=news_time_boundary)
 
     scan_result = (
         _apply_decision_engine(

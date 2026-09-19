@@ -207,9 +207,20 @@ class UnifiedCatalystService:
         self.announcement_provider = announcement_provider
         self.announcement_service = announcement_service or AnnouncementService()
 
-    def analyze(self, symbol, history=None, *, as_of=None, results_state=None):
-        historical = as_of is not None
-        cutoff = as_of or datetime.now(timezone.utc)
+    def analyze(self, symbol, history=None, *, as_of=None, results_state=None,
+                mode=None, evaluation_time=None):
+        # Legacy as_of continues to request replay. Explicit mode separates the
+        # evaluation clock from retrieval intent without changing old callers.
+        if mode is not None and mode not in ("LIVE", "HISTORICAL_REPLAY"):
+            raise ValueError("Unsupported evaluation mode")
+        if as_of is not None and (mode == "LIVE" or evaluation_time is not None):
+            raise ValueError("as_of cannot be combined with LIVE/evaluation_time")
+        historical = mode == "HISTORICAL_REPLAY" if mode is not None else as_of is not None
+        if historical and as_of is None and evaluation_time is None:
+            raise ValueError("Historical replay requires an evaluation time")
+        cutoff = evaluation_time or as_of or datetime.now(timezone.utc)
+        if _utc(cutoff) is None:
+            raise ValueError("evaluation time must be timezone-aware")
         results = []
         try:
             for event in financial_history_to_catalyst_events(history):
