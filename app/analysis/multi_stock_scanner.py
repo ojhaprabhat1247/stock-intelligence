@@ -186,7 +186,7 @@ def scan_multiple_stocks(
 
             continue
 
-        if item_market_data is None:
+        if item_market_data is None and not stock.get("technical_options"):
 
             blocked.append(
                 _blocked_record(
@@ -199,7 +199,7 @@ def scan_multiple_stocks(
 
             continue
 
-        if sector_data is None:
+        if sector_data is None and not stock.get("technical_options"):
 
             blocked.append(
                 _blocked_record(
@@ -332,6 +332,7 @@ def scan_multiple_stocks(
                     data_timestamps=(
                         data_timestamps
                     ),
+                    **({"technical_options":stock["technical_options"]} if stock.get("technical_options") else {}),
                 )
             )
 

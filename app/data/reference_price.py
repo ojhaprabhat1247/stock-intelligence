@@ -1,4 +1,5 @@
 import pandas as pd
+from math import isfinite
 
 
 def get_reference_price(
@@ -21,14 +22,14 @@ def get_reference_price(
         daily_data["Close"].iloc[-1]
     )
 
-    if last_close <= 0:
+    if not isfinite(last_close) or last_close <= 0:
         raise ValueError(
             "Last closing price must be positive."
         )
 
     # Market open:
     # Current live/LTP price is the reference.
-    if market_session == "OPEN":
+    if market_session in {"OPEN", "SPECIAL_OPEN"}:
 
         if live_price is None:
             raise ValueError(
@@ -38,7 +39,7 @@ def get_reference_price(
 
         live_price = float(live_price)
 
-        if live_price <= 0:
+        if not isfinite(live_price) or live_price <= 0:
             raise ValueError(
                 "Live price must be positive."
             )

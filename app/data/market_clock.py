@@ -20,7 +20,9 @@ REGULAR_CLOSE = time(15, 30)
 
 INTRADAY_INTERVAL_MINUTES = {
     "1m": 1,
+    "3m": 3,
     "5m": 5,
+    "10m": 10,
     "15m": 15,
     "30m": 30,
     "1h": 60,
@@ -378,6 +380,14 @@ def validate_intraday_data_freshness(
             interval
         ]
     )
+
+    special = get_special_session(latest_time.date(), exchange)
+    session_close = _parse_session_time(special.get("close_time")) if special else REGULAR_CLOSE
+    if session_close is None:
+        raise ValueError("Special session closing time unavailable")
+    closing_bound = datetime.combine(latest_time.date(), session_close, tzinfo=IST)
+    if min(latest_time + timedelta(minutes=interval_minutes), closing_bound) > current_time:
+        raise ValueError("INCOMPLETE INTRADAY CANDLE: closing time is after evaluation.")
 
     # Allow one completed interval plus
     # a small delivery tolerance.

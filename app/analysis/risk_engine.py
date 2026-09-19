@@ -8,6 +8,8 @@ def calculate_position_size(
     stop_price: float,
 ) -> dict:
 
+    if not all(math.isfinite(v) for v in (capital, risk_percent, entry_price, stop_price)):
+        raise ValueError("Sizing inputs must be finite.")
     if capital <= 0:
         raise ValueError(
             "Capital must be greater than zero."
@@ -36,14 +38,15 @@ def calculate_position_size(
     risk_amount = capital * (
         risk_percent / 100
     )
+    if not math.isfinite(risk_amount):
+        raise ValueError("Risk budget must be finite.")
 
     risk_per_share = (
         entry_price - stop_price
     )
 
-    quantity = math.floor(
-        risk_amount / risk_per_share
-    )
+    quantity = min(math.floor(risk_amount / risk_per_share),
+                   math.floor(capital / entry_price))
 
     position_value = (
         quantity * entry_price

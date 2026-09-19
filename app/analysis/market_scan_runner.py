@@ -289,7 +289,12 @@ def run_market_scan(
     news_service=None,
     evaluation_mode: str | None = None,
     news_time_boundary=None,
+    technical_version: str = "V2",
+    technical_state_store: dict | None = None,
 ) -> dict:
+
+    if technical_version not in {"V2", "LEGACY"}:
+        raise ValueError("Unsupported technical version")
 
     if evaluation_mode not in (None, "LIVE", "HISTORICAL_REPLAY"):
         raise ValueError("Unsupported evaluation mode")
@@ -363,6 +368,7 @@ def run_market_scan(
             current_time=current_time,
             provider=provider,
             providers=providers,
+            technical_version=technical_version,
         )
     )
 
@@ -387,6 +393,9 @@ def run_market_scan(
     if not ready_items:
 
         return {
+            "execution_buckets": {"ready":[],"wait":[],"avoid":[],"no_setup":[],
+                "blocked":[{**r,"decision_state":"BLOCK","execution_status":"BLOCK"} for r in builder_blocked]},
+            "discovery_candidates": [],
             "qualified": [],
             "watchlist": [],
             "rejected": [],
@@ -453,7 +462,12 @@ def run_market_scan(
         ):
             continue
 
+        if technical_state_store is not None and item.get("technical_options"):
+            item = {**item, "technical_options":{**item["technical_options"],
+                "checkpoint":technical_state_store.get(item.get("symbol"))}}
+
         stock_record = {
+            **({"technical_options":item["technical_options"]} if item.get("technical_options") else {}),
             "symbol": (
                 item.get(
                     "symbol"
@@ -697,6 +711,9 @@ def run_market_scan(
         in {
             "CLOSED",
             "POST_CLOSE",
+            "CLOSED_WEEKEND",
+            "CLOSED_HOLIDAY",
+            "SPECIAL_CLOSED",
         }
     ]
 
@@ -706,11 +723,22 @@ def run_market_scan(
         )
     )
 
+    from app.technical_v2.outputs import execution_buckets
+    authoritative_buckets = execution_buckets(analyzed_records, all_blocked)
+    if technical_state_store is not None:
+        for record in analyzed_records:
+            if record.get("technical_v2"):
+                technical_state_store[record["symbol"]] = record["technical_v2"]["lifecycle_checkpoint"]
+
     # =================================================
     # 8. Final Result
     # =================================================
 
     return {
+        "execution_buckets": authoritative_buckets,
+        "discovery_candidates": sorted([r for r in analyzed_records if r.get("discovery",{}).get("retained")],
+            key=lambda r:(-r["discovery"]["score"],r["symbol"])),
+        "legacy_bucket_contract": "qualified/watchlist/rejected are legacy qualification audit; use execution_buckets",
         "qualified": (
             scan_result.get(
                 "qualified",

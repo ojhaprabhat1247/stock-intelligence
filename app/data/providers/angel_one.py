@@ -98,6 +98,9 @@ class AngelOneProvider(MarketDataProvider):
     - trade execution
     """
 
+    def timestamp_convention(self, interval: str) -> str:
+        return "SESSION_DATE" if interval == "1d" else "START"
+
     def __init__(
         self,
         settings: AngelOneSettings | None = None,

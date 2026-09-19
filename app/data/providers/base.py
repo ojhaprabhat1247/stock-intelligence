@@ -5,6 +5,10 @@ import pandas as pd
 
 class MarketDataProvider(ABC):
 
+    def timestamp_convention(self, interval: str) -> str:
+        """Unknown adapters must explicitly declare their candle timestamp semantics."""
+        return "UNKNOWN"
+
     @property
     @abstractmethod
     def name(self) -> str:

@@ -142,7 +142,13 @@ def build_scan_record(
     live_price: float | None = None,
     data_sources: dict | None = None,
     data_timestamps: dict | None = None,
+    technical_options: dict | None = None,
 ) -> dict:
+
+    if technical_options is not None:
+        from app.technical_v2.adapter import build_record
+        return build_record(symbol,stock_data,market_data,sector_data,capital,risk_percent,
+            market_session,live_price,technical_options,data_sources,data_timestamps)
 
     if not isinstance(
         symbol,

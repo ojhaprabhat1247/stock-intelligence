@@ -1,0 +1,32 @@
+{
+  "purpose": "REAL_PROVIDER_PLUMBING_NOT_PREDICTIVE_ACCURACY",
+  "provider": "YAHOO",
+  "results": [],
+  "blocked": [
+    {
+      "symbol": "RELIANCE",
+      "status": "BLOCKED",
+      "reason": "ANALYSIS_ERROR",
+      "error": "Candle on non-trading session: 2026-06-26"
+    },
+    {
+      "symbol": "BEL",
+      "status": "BLOCKED",
+      "reason": "ANALYSIS_ERROR",
+      "error": "Candle on non-trading session: 2026-06-26"
+    },
+    {
+      "symbol": "TCS",
+      "status": "BLOCKED",
+      "reason": "ANALYSIS_ERROR",
+      "error": "Candle on non-trading session: 2026-06-26"
+    },
+    {
+      "symbol": "TATASTEEL",
+      "status": "BLOCKED",
+      "reason": "ANALYSIS_ERROR",
+      "error": "Candle on non-trading session: 2026-06-26"
+    }
+  ],
+  "all_requested_analyzed": false
+}

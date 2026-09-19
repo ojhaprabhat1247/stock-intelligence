@@ -227,10 +227,26 @@ def route_market_data(
                     interval=interval,
                 )
 
+            convention_method = getattr(provider, "timestamp_convention", None)
+            convention = convention_method(interval) if callable(convention_method) else "UNKNOWN"
+            if convention in {"START", "END"} and interval != "1d":
+                from app.technical_v2.bars import BarContract, eligible_bars
+                raw_data = eligible_bars(raw_data, BarContract(interval,
+                    current_time or datetime.now().astimezone(), convention=convention,
+                    mode="LIVE", exchange=exchange, provider=provider.name))
+            # Do not let normalization silently resolve conflicting market revisions.
+            if isinstance(raw_data.index, pd.DatetimeIndex) and raw_data.index.has_duplicates:
+                for _, group in raw_data.groupby(level=0):
+                    if len(group.drop_duplicates()) > 1:
+                        raise ValueError("Conflicting duplicate candles")
             data = normalize_ohlcv(
                 data=raw_data,
                 instrument_name=ticker,
             )
+            if len(data) != len(raw_data.loc[~raw_data.index.duplicated()]):
+                raise ValueError("Invalid core OHLC rows must fail closed")
+            data.attrs["timestamp_convention"] = convention
+            data.attrs["provider"] = provider.name
 
             _validate_freshness(
                 data=data,

@@ -311,6 +311,15 @@ def _technical_channel(
     record: dict,
 ) -> DecisionChannel:
 
+    if record.get("technical_v2"):
+        result = record["technical_v2"]
+        scores = result["technical_score"]
+        return DecisionChannel(name="TECHNICAL", score=scores["score"],
+            state=result["technical"]["bias"], confidence=scores["confidence"],
+            available=scores["coverage"]>0,
+            reasons=("Bounded V2 evidence; RS, Leadership and risk excluded from technical votes",),
+            metadata={"version":result["engine_version"],"coverage":scores["coverage"]})
+
     technical = (
         record.get("technical")
         or {}
@@ -356,6 +365,10 @@ def _technical_channel(
         quality_score
         + bias_adjustment
     )
+    if bias == "BEARISH":
+        score = {"STRONG": 5.0, "MODERATE": 22.0, "WEAK": 40.0}.get(quality, 50.0)
+    elif bias == "NEUTRAL":
+        score = 50.0
 
     trend = _upper(
         technical.get(
@@ -585,6 +598,7 @@ def _relative_strength_channel(
     elif acceleration in {
         "DETERIORATING",
         "DECELERATING",
+        "WEAKENING",
     }:
         score -= 8.0
 
@@ -712,6 +726,11 @@ def _relative_strength_prediction(
 def _leadership_channel(
     record: dict,
 ) -> DecisionChannel:
+
+    if record.get("technical_v2"):
+        return DecisionChannel(name="LEADERSHIP", score=None, state="UNAVAILABLE",
+            confidence=0.0, available=False,
+            reasons=("V2 Leadership is derived discovery evidence; RS owns directional votes",))
 
     leader = (
         record.get("leader")
@@ -2609,6 +2628,10 @@ def _final_decision(
         == "WAIT_FOR_STRUCTURE"
     ):
 
+        if record.get("technical_v2"):
+            state = record.get("trade_plan", {}).get("execution_state", NO_VALID_SETUP)
+            return state, record.get("trade_plan", {}).get("reason", "NO_EXECUTABLE_SETUP")
+
         return (
             NO_VALID_SETUP,
             "VALID_RISK_STRUCTURE_NOT_AVAILABLE",
@@ -2752,7 +2775,7 @@ def _final_decision(
     ):
 
         return (
-            WAIT_FOR_BREAKOUT,
+            WATCH if record.get("technical_v2") else WAIT_FOR_BREAKOUT,
             "RELATIVE_STRENGTH_CONFIRMATION_PENDING",
         )
 
@@ -3453,6 +3476,8 @@ def apply_decision_engine(
     ] = decision_engine[
         "decision_state"
     ]
+    result["execution_status"] = decision_engine["decision_state"]
+    result["legacy_decision"] = scan_record.get("decision")
 
     result[
         "decision_reason"

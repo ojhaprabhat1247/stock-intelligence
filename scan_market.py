@@ -34,7 +34,7 @@ def print_section(
 
         print(
             "Decision :",
-            item.get("decision")
+            item.get("decision_state", item.get("decision"))
         )
 
         print(
@@ -448,42 +448,42 @@ def main():
     )
 
     print(
-        "Qualified :",
-        result["qualified_count"]
+        "Ready     :",
+        len(result.get("execution_buckets", {}).get("ready", []))
     )
 
     print(
-        "Watchlist :",
-        result["watchlist_count"]
+        "Waiting   :",
+        len(result.get("execution_buckets", {}).get("wait", []))
     )
 
     print(
-        "Rejected  :",
-        result["rejected_count"]
+        "Avoid     :",
+        len(result.get("execution_buckets", {}).get("avoid", []))
     )
 
     print(
         "Blocked   :",
-        result["blocked_count"]
+        len(result.get("execution_buckets", {}).get("blocked", result["blocked"]))
     )
 
     print_section(
-        "QUALIFIED",
-        result["qualified"],
+        "FINAL BUY_READY",
+        result.get("execution_buckets", {}).get("ready", []),
     )
 
     print_section(
-        "WATCHLIST",
-        result["watchlist"],
+        "FINAL WAIT / WATCH",
+        result.get("execution_buckets", {}).get("wait", []),
     )
 
     print_section(
-        "REJECTED",
-        result["rejected"],
+        "FINAL AVOID / NO VALID SETUP",
+        result.get("execution_buckets", {}).get("avoid", []) + result.get("execution_buckets", {}).get("no_setup", []),
     )
 
     print_blocked(
-        result["blocked"]
+        result.get("execution_buckets", {}).get("blocked", result["blocked"])
     )
 
     next_session = (

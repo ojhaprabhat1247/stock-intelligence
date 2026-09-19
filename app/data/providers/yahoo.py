@@ -19,6 +19,9 @@ class YahooProvider(MarketDataProvider):
     def name(self) -> str:
         return "YAHOO"
 
+    def timestamp_convention(self, interval: str) -> str:
+        return "SESSION_DATE" if interval == "1d" else "START"
+
     @property
     def supports_live_data(self) -> bool:
         return False

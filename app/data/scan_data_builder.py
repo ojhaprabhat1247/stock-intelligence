@@ -195,7 +195,14 @@ def build_stock_scan_input(
     provider: str = "YAHOO",
     providers: list[str] | None = None,
     benchmark_cache: dict | None = None,
+    technical_version: str = "LEGACY",
 ) -> dict:
+
+    if technical_version == "V2":
+        from app.technical_v2.data_builder import build_input
+        return build_input(symbol, period, interval, current_time, provider, providers, benchmark_cache)
+    if technical_version != "LEGACY":
+        raise ValueError("Unknown technical version")
 
     config = get_stock_config(
         symbol
@@ -627,6 +634,7 @@ def build_multi_stock_scan_inputs(
     current_time: datetime | None = None,
     provider: str = "YAHOO",
     providers: list[str] | None = None,
+    technical_version: str = "LEGACY",
 ) -> dict:
 
     if not isinstance(
@@ -650,7 +658,7 @@ def build_multi_stock_scan_inputs(
     # Request-level cache only.
     benchmark_cache = {}
 
-    for symbol in symbols:
+    for symbol in dict.fromkeys(str(value).strip().upper() for value in symbols):
 
         try:
             item = (
@@ -667,6 +675,7 @@ def build_multi_stock_scan_inputs(
                     benchmark_cache=(
                         benchmark_cache
                     ),
+                    **({"technical_version":"V2"} if technical_version == "V2" else {}),
                 )
             )
 

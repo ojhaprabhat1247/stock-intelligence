@@ -7,6 +7,9 @@ from typing import Any
 CLOSED_SESSIONS = {
     "CLOSED",
     "POST_CLOSE",
+    "CLOSED_WEEKEND",
+    "CLOSED_HOLIDAY",
+    "SPECIAL_CLOSED",
 }
 
 
@@ -86,7 +89,7 @@ def build_next_session_plan(
         }
 
     decision = _text(
-        scan_record.get("decision")
+        scan_record.get("decision_state", scan_record.get("decision"))
     )
 
     opportunity_state = _text(
@@ -202,7 +205,10 @@ def build_next_session_plan(
     # Hard invalid setup
     # -------------------------------------------------
 
-    if (
+    if decision == "BLOCK":
+        plan_state = "BLOCK"
+        reason = "FINAL_DECISION_BLOCK"
+    elif (
         trade_plan_status
         == "WAIT_FOR_STRUCTURE"
         or stop_price is None
@@ -434,6 +440,9 @@ def build_next_session_plans(
                     "status": "BLOCKED",
                 }
             )
+
+        elif state == "BLOCK":
+            blocked.append({**plan, "status": "BLOCKED"})
 
         else:
             blocked.append(
