@@ -8,16 +8,21 @@ from app.data.data_errors import LivePriceRequiredError
 from app.technical_v2.bars import timestamp
 
 
-def build_input(symbol,period,interval,current_time,provider,providers,benchmark_cache):
+def build_input(symbol,period,interval,current_time,provider,providers,benchmark_cache, *,
+                stock_config=None, before_request=None, provider_instances=None):
     # Import at call time to preserve provider injection and avoid new provider architecture.
     from app.data.scan_data_builder import _resolve_provider_chain, _get_routed_benchmark
     from app.data.provider_router import route_market_data, route_live_price
-    config=get_stock_config(symbol)
+    config=dict(stock_config) if stock_config is not None else get_stock_config(symbol)
+    if config["symbol"] != symbol.strip().upper() or config["exchange"] not in {"NSE", "BSE"}:
+        raise ValueError("Invalid supplied stock configuration")
     exchange=config["exchange"]
     cutoff=current_time or datetime.now(ZoneInfo("Asia/Kolkata"))
     chain=_resolve_provider_chain(provider,providers)
     ticker=build_ticker(config["symbol"],exchange)
-    stock=route_market_data(ticker,exchange,chain,period,interval,cutoff)
+    stock=route_market_data(ticker,exchange,chain,period,interval,cutoff,
+        **({"provider_instances":provider_instances} if provider_instances is not None else {}),
+        **({"before_request":before_request} if before_request is not None else {}))
     optional={}; errors={}
     for name in ("market","sector"):
         if not config.get(name+"_benchmark"):
@@ -25,12 +30,16 @@ def build_input(symbol,period,interval,current_time,provider,providers,benchmark
             continue
         try:
             optional[name]=_get_routed_benchmark(config[name+"_benchmark"],exchange,chain,
-                period,interval,cutoff,benchmark_cache)
+                period,interval,cutoff,benchmark_cache,
+                **({"before_request":before_request} if before_request else {}),
+                **({"provider_instances":provider_instances} if provider_instances is not None else {}))
         except (ValueError,RuntimeError) as error:
             optional[name]=None; errors[name]=str(error)
     session=get_market_session(cutoff,exchange)
     quote=None
     if session in {"OPEN","SPECIAL_OPEN"}:
+        if before_request:
+            before_request()
         quote=route_live_price(ticker,exchange,chain,cutoff)
         if not quote.freshness_verified or quote.exchange_timestamp is None:
             raise LivePriceRequiredError("Verified fresh live quote required")

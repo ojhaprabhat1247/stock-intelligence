@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from copy import deepcopy
 from threading import Lock
 from typing import Any
 
@@ -94,6 +95,16 @@ class AngelInstrumentMaster:
             self._fetched_at = datetime.utcnow()
 
             return items
+
+    def snapshot(self) -> tuple[list[dict[str, Any]], datetime]:
+        """Copy the current cached master with its actual retrieval time.
+
+        This is a current snapshot, not historical membership or exchange
+        publication time. Reuses the resolver's lock, TTL and download path.
+        """
+        self._get_items()
+        with self._lock:
+            return deepcopy(self._items), self._fetched_at.replace(tzinfo=timezone.utc)
 
     @staticmethod
     def _exchange_segment(exchange: str) -> str:

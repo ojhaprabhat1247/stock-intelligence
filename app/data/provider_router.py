@@ -131,6 +131,8 @@ def route_market_data(
     interval: str = "1d",
     current_time: datetime | None = None,
     data_type: str = "STOCK",
+    provider_instances: dict | None = None,
+    before_request=None,
 ) -> RoutedMarketData:
 
     provider_names = _provider_names(
@@ -177,9 +179,11 @@ def route_market_data(
             continue
 
         try:
-            provider = get_market_data_provider(
-                provider_name
-            )
+            provider = provider_instances.get(provider_name) if provider_instances is not None else None
+            if provider is None:
+                provider = get_market_data_provider(provider_name)
+                if provider_instances is not None:
+                    provider_instances[provider_name] = provider
 
         except Exception as error:
 
@@ -211,6 +215,8 @@ def route_market_data(
 
         try:
 
+            if before_request is not None:
+                before_request()
             if data_type == "STOCK":
 
                 raw_data = provider.get_stock_data(

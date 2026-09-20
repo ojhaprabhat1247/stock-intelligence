@@ -312,6 +312,7 @@ def run_market_scan(
     news_time_boundary=None,
     technical_version: str = "V2",
     technical_state_store: dict | None = None,
+    scan_context=None,
 ) -> dict:
 
     if technical_version not in {"V2", "LEGACY"}:
@@ -390,6 +391,7 @@ def run_market_scan(
             provider=provider,
             providers=providers,
             technical_version=technical_version,
+            **({"scan_context": scan_context} if scan_context is not None else {}),
         )
     )
 
@@ -748,6 +750,8 @@ def run_market_scan(
     # Discovery is intentionally applied after the Decision Engine.  It reads
     # the final execution state for display only and never mutates the decision,
     # trade plan, or execution buckets.
+    if scan_context is not None:
+        scan_context.decorate(analyzed_records)
     discovery_v1_candidates = apply_discovery_v1(
         analyzed_records,
         evaluation_time=current_time,

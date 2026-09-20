@@ -146,6 +146,7 @@ def _get_routed_benchmark(
     interval: str,
     current_time: datetime | None,
     benchmark_cache: dict | None,
+    *, before_request=None, provider_instances=None,
 ) -> RoutedMarketData:
 
     key = _benchmark_cache_key(
@@ -160,19 +161,23 @@ def _get_routed_benchmark(
         benchmark_cache is not None
         and key in benchmark_cache
     ):
+        if isinstance(benchmark_cache[key], Exception):
+            raise DataProviderError(str(benchmark_cache[key]))
         return _copy_routed_result(
             benchmark_cache[key]
         )
 
-    result = route_market_data(
-        ticker=ticker,
-        exchange=exchange,
-        providers=providers,
-        period=period,
-        interval=interval,
-        current_time=current_time,
-        data_type="BENCHMARK",
-    )
+    try:
+        result = route_market_data(
+            ticker=ticker, exchange=exchange, providers=providers,
+            period=period, interval=interval, current_time=current_time, data_type="BENCHMARK",
+            **({"provider_instances":provider_instances} if provider_instances is not None else {}),
+            **({"before_request": before_request} if before_request is not None else {}),
+        )
+    except Exception as error:
+        if getattr(benchmark_cache, "cache_failures", False):
+            benchmark_cache[key] = DataProviderError(f"{type(error).__name__}: {error}")
+        raise
 
     if benchmark_cache is not None:
 
@@ -196,11 +201,21 @@ def build_stock_scan_input(
     providers: list[str] | None = None,
     benchmark_cache: dict | None = None,
     technical_version: str = "LEGACY",
+    stock_config: dict | None = None,
+    before_request=None,
+    provider_instances=None,
 ) -> dict:
 
     if technical_version == "V2":
         from app.technical_v2.data_builder import build_input
-        return build_input(symbol, period, interval, current_time, provider, providers, benchmark_cache)
+        options = {}
+        if stock_config is not None:
+            options["stock_config"] = stock_config
+        if before_request is not None:
+            options["before_request"] = before_request
+        if provider_instances is not None:
+            options["provider_instances"] = provider_instances
+        return build_input(symbol, period, interval, current_time, provider, providers, benchmark_cache, **options)
     if technical_version != "LEGACY":
         raise ValueError("Unknown technical version")
 
@@ -635,6 +650,7 @@ def build_multi_stock_scan_inputs(
     provider: str = "YAHOO",
     providers: list[str] | None = None,
     technical_version: str = "LEGACY",
+    scan_context=None,
 ) -> dict:
 
     if not isinstance(
@@ -656,11 +672,14 @@ def build_multi_stock_scan_inputs(
     blocked = []
 
     # Request-level cache only.
-    benchmark_cache = {}
+    benchmark_cache = scan_context.benchmark_cache if scan_context is not None else {}
 
-    for symbol in dict.fromkeys(str(value).strip().upper() for value in symbols):
+    for index, symbol in enumerate(dict.fromkeys(str(value).strip().upper() for value in symbols)):
 
+        failure_phase = "ACQUISITION"
         try:
+            if scan_context is not None:
+                scan_context.before_symbol(index)
             item = (
                 build_stock_scan_input(
                     symbol=symbol,
@@ -676,15 +695,23 @@ def build_multi_stock_scan_inputs(
                         benchmark_cache
                     ),
                     **({"technical_version":"V2"} if technical_version == "V2" else {}),
+                    **({"stock_config": scan_context.configs[symbol],
+                        "before_request": scan_context.before_request,
+                        "provider_instances": scan_context.provider_instances} if scan_context is not None else {}),
                 )
             )
 
+            if scan_context is not None:
+                failure_phase = "VALIDATION"
+                scan_context.validate_and_capture(item)
             ready.append(
                 item
             )
 
         except Exception as error:
 
+            if scan_context is not None:
+                scan_context.record_failure(symbol, error, phase=failure_phase)
             blocked.append({
                 "symbol": (
                     str(symbol)
@@ -700,9 +727,7 @@ def build_multi_stock_scan_inputs(
                     )
                 ),
 
-                "error": str(
-                    error
-                ),
+                "error": type(error).__name__ if scan_context is not None else str(error),
             })
 
     return {

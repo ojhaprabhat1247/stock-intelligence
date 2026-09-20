@@ -28,6 +28,7 @@ from app.discovery.models import (
     EvidenceFamily,
 )
 from app.discovery.outputs import result_to_dict
+from app.analysis.sector_rotation.adapter import sector_evidence
 
 
 def _as_utc(value: Any) -> datetime | None:
@@ -165,9 +166,8 @@ def build_discovery_candidate(
             observed_at=observed_at,
             available_at=available_at,
         ),
-        rs_evidence(
-            record.get("sector_rs"),
-            EvidenceFamily.SECTOR_RS,
+        sector_evidence(
+            record,
             observed_at=observed_at,
             available_at=available_at,
         ),
