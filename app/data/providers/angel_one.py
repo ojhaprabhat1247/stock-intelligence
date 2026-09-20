@@ -8,7 +8,11 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyotp
-from SmartApi import SmartConnect
+
+# Importing SmartApi performs third-party environment discovery in some
+# versions.  Keep the symbol patchable for existing injected-client tests, but
+# defer importing the package until a caller explicitly authenticates.
+SmartConnect = None
 
 from app.config.settings import AngelOneSettings
 from app.data.providers.base import MarketDataProvider
@@ -19,6 +23,14 @@ from app.data.providers.angel_instrument_master import (
 )
 
 IST = ZoneInfo("Asia/Kolkata")
+
+
+def _smart_connect_factory():
+    global SmartConnect
+    if SmartConnect is None:
+        from SmartApi import SmartConnect as smart_connect
+        SmartConnect = smart_connect
+    return SmartConnect
 
 
 _INTERVAL_MAP = {
@@ -218,7 +230,7 @@ class AngelOneProvider(MarketDataProvider):
             ) from exc
 
         try:
-            client = SmartConnect(
+            client = _smart_connect_factory()(
                 api_key=settings.api_key
             )
 

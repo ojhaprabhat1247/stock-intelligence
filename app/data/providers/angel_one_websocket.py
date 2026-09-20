@@ -7,10 +7,20 @@ from math import isfinite
 from typing import Any, Callable
 
 
-from SmartApi.smartWebSocketV2 import SmartWebSocketV2
+# Like SmartConnect, the third-party module may perform environment discovery at
+# import time.  Load it only when a live WebSocket is actually started.
+SmartWebSocketV2 = None
 
 from app.data.live_quote import IST, LiveQuote, validate_live_quote
 from app.data.providers.angel_one import AngelOneProvider
+
+
+def _smart_websocket_factory():
+    global SmartWebSocketV2
+    if SmartWebSocketV2 is None:
+        from SmartApi.smartWebSocketV2 import SmartWebSocketV2 as websocket_class
+        SmartWebSocketV2 = websocket_class
+    return SmartWebSocketV2
 
 
 class AngelOneWebSocketProvider:
@@ -33,7 +43,7 @@ class AngelOneWebSocketProvider:
         *,
         settings=None,
         rest_provider: AngelOneProvider | None = None,
-        websocket_class=SmartWebSocketV2,
+        websocket_class=None,
         max_quote_age_seconds: float = 15.0,
         max_future_seconds: float = 5.0,
         connect_timeout_seconds: float = 15.0,
@@ -216,7 +226,7 @@ class AngelOneWebSocketProvider:
                 "Angel One feed token unavailable."
             )
 
-        socket = self._websocket_class(
+        socket = (self._websocket_class or _smart_websocket_factory())(
             auth_token,
             settings.api_key,
             settings.client_code,

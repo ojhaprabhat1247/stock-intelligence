@@ -28,6 +28,7 @@ from app.analysis.decision_engine import (
 )
 
 from app.analysis.unified_catalyst import UnifiedCatalystService
+from app.discovery.integration import apply_discovery_v1
 
 
 
@@ -86,11 +87,21 @@ def _apply_fundamentals(
         if not symbol:
             continue
 
-        try:
-            service_result = fundamental_service.get(symbol)
-        except Exception as error:
+        # FundamentalService currently exposes latest-state history only.  A
+        # historical evaluation must never call it and accidentally feed future
+        # information into either the legacy overlay or Discovery V1.
+        if evaluation_mode == "HISTORICAL_REPLAY":
             service_result = FundamentalServiceResult(
-                symbol=symbol, status="UNAVAILABLE", error=type(error).__name__)
+                symbol=symbol,
+                status="UNAVAILABLE",
+                error="HISTORICAL_AS_OF_FUNDAMENTALS_UNAVAILABLE",
+            )
+        else:
+            try:
+                service_result = fundamental_service.get(symbol)
+            except Exception as error:
+                service_result = FundamentalServiceResult(
+                    symbol=symbol, status="UNAVAILABLE", error=type(error).__name__)
 
         evidence = (
             build_fundamental_evidence(
@@ -104,6 +115,16 @@ def _apply_fundamentals(
                 evidence=evidence,
             )
         )
+
+        # This is a short-lived in-memory adapter input.  Discovery removes it
+        # before the final scan result is returned, so raw analysis objects are
+        # not added to the public record contract.
+        if evaluation_mode != "HISTORICAL_REPLAY":
+            enriched["_discovery_v1_fundamental_analysis"] = getattr(
+                service_result,
+                "analysis",
+                None,
+            )
 
         fundamental_history = getattr(
             service_result,
@@ -396,6 +417,7 @@ def run_market_scan(
             "execution_buckets": {"ready":[],"wait":[],"avoid":[],"no_setup":[],
                 "blocked":[{**r,"decision_state":"BLOCK","execution_status":"BLOCK"} for r in builder_blocked]},
             "discovery_candidates": [],
+            "discovery_v1_candidates": [],
             "qualified": [],
             "watchlist": [],
             "rejected": [],
@@ -723,6 +745,15 @@ def run_market_scan(
         )
     )
 
+    # Discovery is intentionally applied after the Decision Engine.  It reads
+    # the final execution state for display only and never mutates the decision,
+    # trade plan, or execution buckets.
+    discovery_v1_candidates = apply_discovery_v1(
+        analyzed_records,
+        evaluation_time=current_time,
+        strict_replay=evaluation_mode == "HISTORICAL_REPLAY",
+    )
+
     from app.technical_v2.outputs import execution_buckets
     authoritative_buckets = execution_buckets(analyzed_records, all_blocked)
     if technical_state_store is not None:
@@ -738,6 +769,7 @@ def run_market_scan(
         "execution_buckets": authoritative_buckets,
         "discovery_candidates": sorted([r for r in analyzed_records if r.get("discovery",{}).get("retained")],
             key=lambda r:(-r["discovery"]["score"],r["symbol"])),
+        "discovery_v1_candidates": discovery_v1_candidates,
         "legacy_bucket_contract": "qualified/watchlist/rejected are legacy qualification audit; use execution_buckets",
         "qualified": (
             scan_result.get(
