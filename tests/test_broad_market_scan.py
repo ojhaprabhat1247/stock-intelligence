@@ -161,3 +161,45 @@ def test_accepted_engines_and_lane_policy_unchanged_from_baseline():
     for path in paths:
         baseline = subprocess.check_output(['git', 'show', 'c03237e:' + path], cwd=root)
         assert (root / path).read_bytes().replace(b'\r\n', b'\n') == baseline.replace(b'\r\n', b'\n')
+
+
+def test_rotating_runner_cursor_full_coverage_and_unknowns_remain_eligible(provider):
+    source = service([row(symbol) for symbol in ('TCS', 'INFY', 'NEWCO', 'BAD')])
+    controls = ScanControls(max_symbols=2)
+    first = run_broad_market_scan(100000, 1, universe_service=source, controls=controls,
+        current_time=NOW, sleep_fn=lambda _: None)
+    meta = first['universe_metadata']
+    second = run_broad_market_scan(100000, 1, universe_service=source, controls=controls,
+        selection_cursor=meta['next_cursor'], current_time=NOW, sleep_fn=lambda _: None)
+    next_meta = second['universe_metadata']
+    assert meta['selection_strategy'] == 'ROTATING_BATCH'
+    assert meta['next_cursor'] == next_meta['cursor']
+    assert next_meta['next_cursor']['completed_cycles'] == 1
+    for output in (first, second):
+        metadata = output['universe_metadata']
+        assert metadata['universe_sector_coverage']['mapped_count'] == 2
+        assert metadata['universe_sector_coverage']['unknown_count'] == 2
+        assert metadata['universe_sector_coverage']['coverage_percent'] == 50
+        assert metadata['selected_count'] == 2 and metadata['total_eligible_count'] == 4
+    assert sum(value['universe_metadata']['failed_count'] for value in (first, second)) == 1
+    assert {ticker for ticker in provider.calls if ticker.endswith('.NS')} == {
+        'TCS.NS', 'INFY.NS', 'NEWCO.NS', 'BAD.NS'}
+    assert all(provider.calls[ticker] == 1 for ticker in ('TCS.NS', 'INFY.NS', 'NEWCO.NS', 'BAD.NS'))
+
+
+def test_runner_explicit_alphabetical_and_classification_failure_isolated(provider):
+    class Broken:
+        version = 'fixture'
+        def classify(self, symbol, **kwargs):
+            if symbol == 'INFY':
+                raise RuntimeError('secret-provider-response')
+            from app.data.universe.sectors import ConfiguredSectorProvider
+            return ConfiguredSectorProvider().classify(symbol, **kwargs)
+    output = run_broad_market_scan(100000, 1, universe_service=service([row('TCS'), row('INFY')]),
+        controls=ScanControls(max_symbols=1), selection_strategy='ALPHABETICAL', sector_provider=Broken(),
+        current_time=NOW, sleep_fn=lambda _: None)
+    meta = output['universe_metadata']
+    assert meta['selection_strategy'] == 'ALPHABETICAL' and meta['next_cursor'] is None
+    assert meta['sector_classification_errors'] == {'INFY': 'RuntimeError'}
+    assert meta['unknown_sector_count'] == 1 and meta['universe_sector_coverage']['mapped_count'] == 1
+    assert output['analyzed_count'] == 1 and 'secret-provider-response' not in str(output)

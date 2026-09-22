@@ -166,7 +166,13 @@ def build_discovery_candidate(
             observed_at=observed_at,
             available_at=available_at,
         ),
-        sector_evidence(
+        # V1 classification providers are current-only. Retrieval timestamps
+        # cannot establish the historical sector behind stock-versus-sector RS.
+        unavailable(
+            EvidenceFamily.SECTOR_RS,
+            "HISTORICAL_SECTOR_CLASSIFICATION_UNAVAILABLE",
+            source="SECTOR_CLASSIFICATION",
+        ) if strict_replay and "sector_classification" in record else sector_evidence(
             record,
             observed_at=observed_at,
             available_at=available_at,
