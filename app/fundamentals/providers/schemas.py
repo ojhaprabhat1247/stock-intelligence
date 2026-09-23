@@ -1,18 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
+from dataclasses import dataclass, field
 from typing import Any, Mapping
-
-
-class CompanyFinancialType(str, Enum):
-    GENERAL = "GENERAL"
-    BANK = "BANK"
-    NBFC = "NBFC"
-    LIFE_INSURANCE = "LIFE_INSURANCE"
-    GENERAL_INSURANCE = "GENERAL_INSURANCE"
-    REIT_INVIT = "REIT_INVIT"
-    UNKNOWN = "UNKNOWN"
+from app.fundamentals.models import CompanyFinancialType
 
 
 @dataclass(frozen=True)
@@ -45,6 +35,7 @@ class RawFinancialPeriod:
     roe: Any = None
     roce: Any = None
     interest_expense: Any = None
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -60,3 +51,5 @@ class RawFundamentalPayload:
     company_type: CompanyFinancialType = CompanyFinancialType.UNKNOWN
 
     raw_data: Mapping[str, Any] | None = None
+    company_type_source: str | None = None
+    company_type_available_at: Any = None

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime
+from dataclasses import replace
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from app.fundamentals.providers.base import (
@@ -24,6 +26,27 @@ from app.fundamentals.providers.schemas import (
 
 
 class NSEOfficialPayloadFetcher:
+    @staticmethod
+    def _publication_time(raw):
+        """Exchange disclosure clock, never period end or board approval time.
+
+        Observed NSE fields use exchange-local timestamps. Include creation and
+        revision clocks conservatively so revised values are not backdated.
+        """
+        if not raw.get("broadcast_Date"):
+            return None
+        values = []
+        for key in ("broadcast_Date", "creation_Date", "revised_Date"):
+            value = raw.get(key)
+            if value in (None, "", "-"):
+                continue
+            try:
+                parsed = datetime.strptime(value, "%d-%b-%Y %H:%M:%S")
+            except (TypeError, ValueError):
+                return None
+            values.append(parsed.replace(tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc))
+        return max(values) if values else None
+
     def __init__(
         self,
         transport: NSEIntegratedFilingTransport | None = None,
@@ -136,6 +159,17 @@ class NSEOfficialPayloadFetcher:
                     record.xbrl_url,
                 )
 
+                available_at = self._publication_time(record.raw)
+                def with_availability(period):
+                    if period is None:
+                        return None
+                    return replace(period, metadata={**period.metadata,
+                        "available_at": available_at,
+                        "availability_basis": "NSE_EXCHANGE_DISCLOSURE" if available_at else "UNVERIFIED",
+                        "historical_snapshot_verified": False})
+                filing = replace(filing, quarterly=with_availability(filing.quarterly),
+                                 annual=with_availability(filing.annual))
+
                 if filing.symbol != symbol:
                     errors.append(
                         f"symbol mismatch: "
@@ -232,7 +266,9 @@ class NSEOfficialPayloadFetcher:
             quarterly=quarterly_periods,
             source="NSE_OFFICIAL_FILINGS",
             source_timestamp=latest_timestamp,
-            company_type=CompanyFinancialType.GENERAL,
+            # Filing format and consolidated/standalone nature do not verify
+            # business type. This adapter has no authoritative classification.
+            company_type=CompanyFinancialType.UNKNOWN,
             raw_data=raw_data,
         )
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from bs4 import BeautifulSoup
@@ -747,6 +747,35 @@ def parse_nse_ixbrl(
     source_timestamp = _parse_datetime(
         timestamp_text
     )
+
+    # Preserve period semantics for valuation without changing legacy numbers.
+    # Keep missing columns in place: never shift YTD into the quarter slot.
+    semantic_rows = [[_clean(cell.get_text(" ", strip=True)) for cell in tr.find_all(["th", "td"])]
+                     for tr in BeautifulSoup(html, "html.parser").find_all("tr")]
+    start_match = _find_row(semantic_rows, ("Date of start of reporting period",))
+    starts = ([_parse_date(v) for v in start_match[0][start_match[1] + 1:]]
+              if start_match else [])
+    end_match = _find_row(semantic_rows, ("Date of end of reporting period",))
+    ends = ([_parse_date(v) for v in end_match[0][end_match[1] + 1:]] if end_match else [])
+    eps_match = _find_row(semantic_rows, (
+        "Basic earnings (loss) per share from continuing and discontinued operations",
+        "Basic earnings (loss) per share from continuing operations", "Basic earnings per share"))
+    eps_cells = eps_match[0][eps_match[1] + 1:] if eps_match else []
+    def period_metadata(index, eps):
+        try:
+            explicit_eps = normalize_financial_number(eps_cells[index])
+        except (IndexError, FundamentalDataValidationError):
+            explicit_eps = None
+        return {"period_start": starts[index] if len(starts) > index else None,
+                "period_end": ends[index] if len(ends) > index else None, "reporting_basis": nature,
+                "currency": "INR", "monetary_unit": unit, "source_url": source_url,
+                "eps_kind": "BASIC_REPORTED", "eps_scope": eps_match[0][eps_match[1]] if eps_match else None,
+                "eps_verified": explicit_eps is not None and explicit_eps == eps,
+                # No corporate-action/share-denominator reconciliation in this provider.
+                "eps_comparable_basis": None}
+    quarterly = replace(quarterly, metadata=period_metadata(0, quarterly.eps))
+    if annual is not None:
+        annual = replace(annual, metadata=period_metadata(1, annual.eps))
 
     if revenue_q is None and revenue_ytd is None:
         raise NSEIXBRLParseError(

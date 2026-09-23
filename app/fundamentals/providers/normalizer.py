@@ -4,7 +4,7 @@ import math
 from datetime import date, datetime
 from typing import Any
 
-from app.fundamentals.models import FundamentalHistory, FinancialPeriod
+from app.fundamentals.models import CompanyFinancialType, FundamentalHistory, FinancialPeriod
 from app.fundamentals.providers.base import FundamentalDataValidationError
 from app.fundamentals.providers.schemas import (
     RawFinancialPeriod,
@@ -182,6 +182,7 @@ def _normalize_period(raw: RawFinancialPeriod) -> FinancialPeriod:
         roe=normalize_financial_number(raw.roe),
         roce=normalize_financial_number(raw.roce),
         interest_expense=normalize_financial_number(raw.interest_expense),
+        metadata=dict(raw.metadata),
     )
 
 
@@ -206,6 +207,11 @@ def normalize_fundamental_payload(
     annual = tuple(_normalize_period(item) for item in payload.annual)
     quarterly = tuple(_normalize_period(item) for item in payload.quarterly)
 
+    try:
+        company_type = CompanyFinancialType(payload.company_type)
+    except (ValueError, TypeError):
+        company_type = CompanyFinancialType.UNKNOWN
+
     history = FundamentalHistory(
         symbol=payload.symbol.strip().upper(),
         annual=annual,
@@ -214,6 +220,9 @@ def normalize_fundamental_payload(
         source_timestamp=normalize_source_timestamp(
             payload.source_timestamp
         ),
+        company_type=company_type,
+        company_type_source=payload.company_type_source,
+        company_type_available_at=normalize_source_timestamp(payload.company_type_available_at),
     )
 
     return validate_fundamental_history(history)

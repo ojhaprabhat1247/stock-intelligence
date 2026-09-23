@@ -29,6 +29,7 @@ from app.analysis.decision_engine import (
 
 from app.analysis.unified_catalyst import UnifiedCatalystService
 from app.discovery.integration import apply_discovery_v1
+from app.valuation.integration import apply_valuation
 
 
 
@@ -38,6 +39,7 @@ def _apply_fundamentals(
     catalyst_service=None,
     catalyst_as_of=None,
     evaluation_mode=None,
+    valuation_prices=None,
 ) -> dict:
 
     qualified = []
@@ -115,6 +117,9 @@ def _apply_fundamentals(
                 evidence=evidence,
             )
         )
+
+        enriched = apply_valuation(enriched, service_result, evaluation_time=catalyst_as_of,
+            mode=evaluation_mode or "LIVE", price_context=(valuation_prices or {}).get(symbol))
 
         # This is a short-lived in-memory adapter input.  Discovery removes it
         # before the final scan result is returned, so raw analysis objects are
@@ -646,6 +651,8 @@ def run_market_scan(
                 catalyst_service=catalyst_service,
                 catalyst_as_of=current_time,
                 evaluation_mode=evaluation_mode,
+                valuation_prices={item["symbol"]: {**item.get("technical_options", {}),
+                    "sector_id": item.get("sector", "UNKNOWN")} for item in ready_items},
             )
         )
     
@@ -667,6 +674,11 @@ def run_market_scan(
         from app.news.service import apply_news_overlay
         scan_result = apply_news_overlay(scan_result, news_service,
             evaluation_time=current_time, mode=evaluation_mode or "LIVE", boundary=news_time_boundary)
+
+    if not use_fundamentals:
+        for bucket in ("qualified", "watchlist", "rejected"):
+            scan_result[bucket] = [apply_valuation(record, evaluation_time=current_time,
+                mode=evaluation_mode or "LIVE") for record in scan_result.get(bucket, [])]
 
     scan_result = (
         _apply_decision_engine(

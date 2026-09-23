@@ -1,0 +1,239 @@
+{
+  "status": "CURRENT_REAL_DATA_VALIDATION_BLOCKED",
+  "safety_patch_validation": {
+    "attempt_date": "2026-09-24",
+    "sandbox_attempt": "PUBLIC_NETWORK_CONNECTION_FAILED",
+    "approved_network_attempt": "RuntimeError: Reference acquisition blocked",
+    "fresh_valuation_generated": false,
+    "note": "The pre-fix snapshot below is superseded and must not be used as current Decision evidence."
+  },
+  "superseded_pre_fix_snapshot": {
+    "symbol": "RELIANCE",
+    "evaluation_time": "2026-09-23T18:16:21.265811+00:00",
+    "price_history_period": "1mo",
+    "validation_path": "EXISTING_ACQUISITION_AND_COMPLETED_REFERENCE_PRICE_CONVENTION",
+    "reference_price": 1248.0,
+    "reference_price_source": "LAST_CLOSE",
+    "price_provider": "YAHOO",
+    "valuation": {
+      "symbol": "RELIANCE",
+      "evaluation_time": "2026-09-23T18:16:21.265811+00:00",
+      "state": "MIXED_CONTEXT",
+      "score": 50.0,
+      "confidence": 44.8,
+      "coverage": 64.0,
+      "metrics": {
+        "pe": {
+          "status": "AVAILABLE",
+          "value": 20.908024794772995,
+          "unit": "MULTIPLE",
+          "reason": null,
+          "basis": "ANNUAL_REPORTED_FALLBACK",
+          "denominator": 59.69,
+          "periods": [
+            "FY2026"
+          ],
+          "available_at": "2026-04-24T17:27:14+00:00",
+          "sources": [
+            "https://nsearchives.nseindia.com/corporate/ixbrl/INTEGRATED_FILING_INDAS_152826_24042026225714_iXBRL_WEB.html"
+          ],
+          "period_start": "2025-04-01",
+          "period_end": "2026-03-31",
+          "eps_kind": "BASIC_REPORTED",
+          "eps_scope": "Basic earnings (loss) per share from continuing operations"
+        },
+        "earnings_yield": {
+          "status": "AVAILABLE",
+          "value": 4.782852564102564,
+          "unit": "PERCENT",
+          "reason": null,
+          "basis": "ANNUAL_REPORTED_FALLBACK",
+          "denominator": 59.69,
+          "periods": [
+            "FY2026"
+          ],
+          "available_at": "2026-04-24T17:27:14+00:00",
+          "sources": [
+            "https://nsearchives.nseindia.com/corporate/ixbrl/INTEGRATED_FILING_INDAS_152826_24042026225714_iXBRL_WEB.html"
+          ],
+          "period_start": "2025-04-01",
+          "period_end": "2026-03-31",
+          "eps_kind": "BASIC_REPORTED",
+          "eps_scope": "Basic earnings (loss) per share from continuing operations"
+        },
+        "pb": {
+          "status": "UNAVAILABLE",
+          "value": null,
+          "unit": "MULTIPLE",
+          "reason": "NO_VERIFIED_BOOK_VALUE_PER_SHARE_OR_SHARE_COUNT",
+          "basis": null,
+          "denominator": null,
+          "periods": [],
+          "available_at": null,
+          "sources": [],
+          "period_start": null,
+          "period_end": null,
+          "eps_kind": null,
+          "eps_scope": null
+        },
+        "ev_ebitda": {
+          "status": "UNAVAILABLE",
+          "value": null,
+          "unit": "MULTIPLE",
+          "reason": "NO_VERIFIED_ENTERPRISE_VALUE_OR_SHARE_COUNT",
+          "basis": null,
+          "denominator": null,
+          "periods": [],
+          "available_at": null,
+          "sources": [],
+          "period_start": null,
+          "period_end": null,
+          "eps_kind": null,
+          "eps_scope": null
+        },
+        "price_sales": {
+          "status": "UNAVAILABLE",
+          "value": null,
+          "unit": "MULTIPLE",
+          "reason": "NO_VERIFIED_MARKET_CAP_OR_SHARE_COUNT",
+          "basis": null,
+          "denominator": null,
+          "periods": [],
+          "available_at": null,
+          "sources": [],
+          "period_start": null,
+          "period_end": null,
+          "eps_kind": null,
+          "eps_scope": null
+        },
+        "fcf_yield": {
+          "status": "UNAVAILABLE",
+          "value": null,
+          "unit": "PERCENT",
+          "reason": "NO_VERIFIED_MARKET_CAP_OR_SHARE_COUNT",
+          "basis": null,
+          "denominator": null,
+          "periods": [],
+          "available_at": null,
+          "sources": [],
+          "period_start": null,
+          "period_end": null,
+          "eps_kind": null,
+          "eps_scope": null
+        }
+      },
+      "context": {
+        "growth_quality": {
+          "available": true,
+          "basis": "QUARTER_YOY",
+          "revenue_growth": 25.412209442612404,
+          "pat_growth": -25.031778625207785,
+          "healthy": false,
+          "rapid": false,
+          "deteriorating": true,
+          "periods": [
+            "Q1FY2026",
+            "Q1FY2027"
+          ]
+        },
+        "profitability_quality": {
+          "available": true,
+          "pat_margin": 8.888372417319358,
+          "margin_trend": "IMPROVING",
+          "healthy": true,
+          "weak": false,
+          "basis": "ANNUAL_REPORTED",
+          "period": "FY2026",
+          "available_at": "2026-04-24T17:27:14+00:00"
+        },
+        "cashflow_quality": {
+          "available": true,
+          "cfo": 192113.0,
+          "cfo_to_pat": 2.009340027193808,
+          "free_cash_flow": 69197.0,
+          "healthy": true,
+          "weak": false,
+          "basis": "ANNUAL_REPORTED",
+          "period": "FY2026",
+          "available_at": "2026-04-24T17:27:14+00:00",
+          "monetary_unit": "INR_CRORE"
+        },
+        "capital_quality": {
+          "available": true,
+          "debt_to_equity": 0.3448132642517585,
+          "interest_coverage": 5.551273049776431,
+          "equity_impaired": false,
+          "healthy": true,
+          "weak": false,
+          "basis": "ANNUAL_REPORTED",
+          "period": "FY2026",
+          "available_at": "2026-04-24T17:27:14+00:00"
+        },
+        "peer_context": {
+          "status": "UNAVAILABLE",
+          "reason": "NO_VERIFIED_PEER_DATASET",
+          "minimum_valid_peers": 10,
+          "valid_peer_count": 0
+        },
+        "historical_context": {
+          "status": "UNAVAILABLE",
+          "reason": "NO_POINT_IN_TIME_VALUATION_HISTORY"
+        }
+      },
+      "interpretation": {
+        "expectations_level": "MODERATE",
+        "premium_justification": "NOT_ESTABLISHED",
+        "value_trap_risk": "NOT_ESTABLISHED",
+        "context_dimensions_available": 4,
+        "execution_authority": false
+      },
+      "warnings": [
+        "TTM_EPS_SHARE_BASIS_UNVERIFIED",
+        "ANNUAL_EPS_IS_NOT_TTM",
+        "POST_FILING_CORPORATE_ACTION_ADJUSTMENTS_UNVERIFIED",
+        "HEURISTIC_POLICY_NOT_CALIBRATED"
+      ],
+      "unavailable_reasons": [],
+      "price": {
+        "value": 1248.0,
+        "as_of": "2026-09-23T10:00:00+00:00",
+        "available_at": "2026-09-23T18:16:21.265811+00:00",
+        "source": "LAST_CLOSE",
+        "currency": "INR"
+      },
+      "fundamentals_as_of": "2026-07-17T14:20:04+00:00",
+      "source": "NSE_OFFICIAL_FILINGS",
+      "engine_version": "valuation-context-v1.0",
+      "policy_version": "valuation-heuristic-v1.0",
+      "schema_version": "valuation-v1",
+      "price_as_of": "2026-09-23T10:00:00+00:00",
+      "execution_authority": false
+    },
+    "valuation_evidence": {
+      "available": true,
+      "score": 50.0,
+      "state": "MIXED_CONTEXT",
+      "confidence": 44.8,
+      "veto": false,
+      "reasons": [
+        "MIXED_CONTEXT"
+      ],
+      "metadata": {
+        "coverage": 64.0,
+        "engine_version": "valuation-context-v1.0",
+        "policy_version": "valuation-heuristic-v1.0",
+        "evaluation_time": "2026-09-23T18:16:21.265811+00:00",
+        "role": "VALUATION_CONTEXT_ONLY",
+        "fundamental_factors": "CONDITIONING_NOT_ADDITIONAL_VOTES"
+      }
+    },
+    "execution_decision_generated": false,
+    "full_scan_validation": {
+      "status": "BLOCKED_BY_EXISTING_CALENDAR_CHECK",
+      "one_year_history_error": "Candle on non-trading session: 2026-01-15",
+      "six_month_history_error": "Candle on non-trading session: 2026-04-01",
+      "technical_safety_checks_changed": false
+    },
+    "limitation": "Current public-data smoke validation, not proof of fair value, forecasting accuracy or returns"
+  }
+}

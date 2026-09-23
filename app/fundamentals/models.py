@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from enum import Enum
+from typing import Any, Mapping, Optional
+
+
+class CompanyFinancialType(str, Enum):
+    GENERAL = "GENERAL"
+    BANK = "BANK"
+    NBFC = "NBFC"
+    LIFE_INSURANCE = "LIFE_INSURANCE"
+    GENERAL_INSURANCE = "GENERAL_INSURANCE"
+    REIT_INVIT = "REIT_INVIT"
+    UNKNOWN = "UNKNOWN"
 
 
 @dataclass(frozen=True)
@@ -41,6 +52,9 @@ class FinancialPeriod:
     roce: Optional[float] = None
     interest_expense: Optional[float] = None
 
+    # Optional field-level provenance; legacy analyses do not consume it.
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
 
 @dataclass(frozen=True)
 class FundamentalHistory:
@@ -56,6 +70,10 @@ class FundamentalHistory:
 
     source: Optional[str] = None
     source_timestamp: Optional[datetime] = None
+    company_type: CompanyFinancialType = CompanyFinancialType.UNKNOWN
+    # Classification provenance is separate from financial publication time.
+    company_type_source: Optional[str] = None
+    company_type_available_at: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
