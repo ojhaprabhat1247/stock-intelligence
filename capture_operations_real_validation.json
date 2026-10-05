@@ -1,0 +1,219 @@
+{
+  "checked_at": "2026-10-05T20:36:27.705242+00:00",
+  "empty_archive_status": {
+    "archive": {
+      "integrity": "OK",
+      "record_counts": {
+        "bar_version": 0,
+        "fundamental_revision": 0,
+        "corporate_action": 0,
+        "universe_snapshot": 0,
+        "sector_snapshot": 0
+      },
+      "bar_records": 0,
+      "verified_forward_capture_bars": 0,
+      "current_only_bars": 0
+    },
+    "status": "NO_HISTORY",
+    "latest_completed_session": "2026-10-05",
+    "calendar": {
+      "ready": true,
+      "reason": null
+    },
+    "configured_symbols": [
+      "INFY",
+      "RELIANCE",
+      "TCS",
+      "^NSEI"
+    ],
+    "last_attempted_session": null,
+    "last_session_with_verified_bar": null,
+    "last_fully_captured_session": null,
+    "consecutive_missed_or_partial": 0,
+    "tracking_since": null,
+    "gaps": {
+      "missed_sessions": [],
+      "partial_sessions": []
+    },
+    "latest_session": null,
+    "lock": {
+      "state": "FREE",
+      "owner": null
+    },
+    "receipts": {
+      "count": 0,
+      "corrupt": []
+    }
+  },
+  "lock_contention": {
+    "exit_code": 2,
+    "outcome": "CAPTURE_ALREADY_RUNNING",
+    "holder_purpose": "validation-holder",
+    "archive_written": false
+  },
+  "real_archive_status_before": {
+    "archive": {
+      "integrity": "OK",
+      "record_counts": {
+        "bar_version": 0,
+        "fundamental_revision": 0,
+        "corporate_action": 0,
+        "universe_snapshot": 0,
+        "sector_snapshot": 0
+      },
+      "bar_records": 0,
+      "verified_forward_capture_bars": 0,
+      "current_only_bars": 0
+    },
+    "status": "PARTIAL",
+    "latest_completed_session": "2026-10-05",
+    "calendar": {
+      "ready": true,
+      "reason": null
+    },
+    "configured_symbols": [
+      "INFY",
+      "RELIANCE",
+      "TCS",
+      "^NSEI"
+    ],
+    "last_attempted_session": "2026-10-05",
+    "last_session_with_verified_bar": null,
+    "last_fully_captured_session": null,
+    "consecutive_missed_or_partial": 0,
+    "tracking_since": "2026-10-05",
+    "gaps": {
+      "missed_sessions": [],
+      "partial_sessions": []
+    },
+    "latest_session": {
+      "session": "2026-10-05",
+      "state": "PENDING",
+      "window": "OPEN",
+      "close": "2026-10-05T15:30:00+05:30",
+      "captured_symbols": [],
+      "missing_symbols": [
+        "INFY",
+        "RELIANCE",
+        "TCS",
+        "^NSEI"
+      ],
+      "attempts": [
+        "cap-9894f4278f1ea623",
+        "cap-161d42c44bedb2b3"
+      ]
+    },
+    "lock": {
+      "state": "FREE",
+      "owner": null
+    },
+    "receipts": {
+      "count": 3,
+      "corrupt": []
+    }
+  },
+  "real_capture": {
+    "exit_code": 1,
+    "archive_root": "/home/ubuntu/repos/stock-intelligence/storage/historical_archive",
+    "counts": {
+      "ARCHIVED": 0,
+      "CONFLICT": 0,
+      "DUPLICATE": 0,
+      "REJECTED": 4,
+      "UNAVAILABLE": 0
+    },
+    "event": "daily_bar_capture",
+    "finished_at": "2026-10-05T20:36:27.702026+00:00",
+    "outcome": "PARTIAL",
+    "provider": "YAHOO",
+    "provider_failures": {},
+    "receipt": "/home/ubuntu/repos/stock-intelligence/storage/historical_archive/capture_runs/2026-10-05_cap-37ef937f46391433.json",
+    "recovered_stale_lock": null,
+    "results": {
+      "INFY": [
+        "REJECTED",
+        "INCOMPLETE_OHLC"
+      ],
+      "RELIANCE": [
+        "REJECTED",
+        "INCOMPLETE_OHLC"
+      ],
+      "TCS": [
+        "REJECTED",
+        "INCOMPLETE_OHLC"
+      ],
+      "^NSEI": [
+        "REJECTED",
+        "INCOMPLETE_OHLC"
+      ]
+    },
+    "run_id": "cap-37ef937f46391433",
+    "session_date": "2026-10-05",
+    "started_at": "2026-10-05T20:36:27.112507+00:00",
+    "status": "PARTIAL",
+    "systemic_reasons": [],
+    "verify_providers": []
+  },
+  "real_archive_status_after": {
+    "archive": {
+      "integrity": "OK",
+      "record_counts": {
+        "bar_version": 0,
+        "fundamental_revision": 0,
+        "corporate_action": 0,
+        "universe_snapshot": 0,
+        "sector_snapshot": 0
+      },
+      "bar_records": 0,
+      "verified_forward_capture_bars": 0,
+      "current_only_bars": 0
+    },
+    "status": "PARTIAL",
+    "latest_completed_session": "2026-10-05",
+    "calendar": {
+      "ready": true,
+      "reason": null
+    },
+    "configured_symbols": [
+      "INFY",
+      "RELIANCE",
+      "TCS",
+      "^NSEI"
+    ],
+    "last_attempted_session": "2026-10-05",
+    "last_session_with_verified_bar": null,
+    "last_fully_captured_session": null,
+    "consecutive_missed_or_partial": 0,
+    "tracking_since": "2026-10-05",
+    "gaps": {
+      "missed_sessions": [],
+      "partial_sessions": []
+    },
+    "latest_session": {
+      "session": "2026-10-05",
+      "state": "PENDING",
+      "window": "OPEN",
+      "close": "2026-10-05T15:30:00+05:30",
+      "captured_symbols": [],
+      "missing_symbols": [
+        "INFY",
+        "RELIANCE",
+        "TCS",
+        "^NSEI"
+      ],
+      "attempts": [
+        "cap-9894f4278f1ea623",
+        "cap-161d42c44bedb2b3",
+        "cap-37ef937f46391433"
+      ]
+    },
+    "lock": {
+      "state": "FREE",
+      "owner": null
+    },
+    "receipts": {
+      "count": 4,
+      "corrupt": []
+    }
+  }
+}

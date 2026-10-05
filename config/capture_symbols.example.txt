@@ -1,0 +1,6 @@
+# Example symbol list for the daily verified bar capture job.
+# Copy to config/capture_symbols.txt (gitignored) and edit; one NSE symbol per line.
+# Benchmarks such as ^NSEI are not listed here: pass them explicitly with --benchmarks.
+RELIANCE
+TCS
+INFY

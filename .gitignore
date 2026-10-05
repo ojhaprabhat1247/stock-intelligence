@@ -27,3 +27,7 @@ config/local/
 
 # Forward-captured archive data (local)
 storage/historical_archive/
+
+# Local capture configuration and operational logs
+config/capture_symbols.txt
+logs/
