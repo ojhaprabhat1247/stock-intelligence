@@ -1,10 +1,34 @@
 """Append-only snapshots; separate atomic evaluator artifacts and hashed caches."""
 from dataclasses import asdict
 import gzip
+import importlib
 import json
 from pathlib import Path
 
 from .models import ReplayContext, ReplayFailure, FailurePhase, ReplaySnapshot, canonical, digest, utc
+
+# Fixed allowlist: a persisted kind tag never names arbitrary code.
+BAR_ARCHIVE_KINDS = {"PLAIN": ("app.backtesting.archives", "BarArchive"),
+                     "VINTAGED": ("app.historical_data.market_archive", "VintagedBarArchive")}
+
+
+def bar_archive_payload(archive):
+    """Serialized archive; non-plain kinds are tagged so reloads keep their as_of semantics."""
+    value = asdict(archive)
+    kind = getattr(type(archive), "ARCHIVE_KIND", "PLAIN")
+    if kind != "PLAIN":
+        value["archive_kind"] = kind
+    return value
+
+
+def bar_archive_from_payload(raw):
+    """Untagged legacy payloads load as plain BarArchive."""
+    raw = dict(raw)
+    kind = raw.pop("archive_kind", "PLAIN")
+    if kind not in BAR_ARCHIVE_KINDS:
+        raise ValueError("Unknown bar archive kind")
+    module, name = BAR_ARCHIVE_KINDS[kind]
+    return getattr(importlib.import_module(module), name)(**raw)
 
 
 class RunStorage:
@@ -68,7 +92,7 @@ class RunStorage:
             if digest(loaded) != archive.content_hash:
                 raise ValueError("Corrupted immutable bar cache")
         else:
-            target.write_bytes(gzip.compress(canonical(asdict(archive)).encode("utf-8"), mtime=0))
+            target.write_bytes(gzip.compress(canonical(bar_archive_payload(archive)).encode("utf-8"), mtime=0))
         return target
 
     def write_context(self, context):
@@ -94,8 +118,7 @@ def load_context(path):
 
 
 def load_bar_archive(path):
-    from .archives import BarArchive
-    archive = BarArchive(**json.loads(gzip.decompress(Path(path).read_bytes())))
+    archive = bar_archive_from_payload(json.loads(gzip.decompress(Path(path).read_bytes())))
     if Path(path).name != archive.content_hash + ".json.gz":
         raise ValueError("Archive checksum mismatch")
     return archive
