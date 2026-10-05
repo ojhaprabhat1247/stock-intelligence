@@ -1,0 +1,21 @@
+{
+  "status": "BLOCKED_BY_EXISTING_SCAN_SAFEGUARDS",
+  "evaluation_time": "2026-09-24T10:03:35.123998+00:00",
+  "symbols": [
+    "RELIANCE"
+  ],
+  "period": "1mo",
+  "validation_path": "FULL_EXISTING_RUNNER_PUBLIC_YAHOO_NSE_NO_EXTRA_FORECAST_FETCH",
+  "blocked": [
+    {
+      "symbol": "RELIANCE",
+      "status": "BLOCKED",
+      "reason": "ANALYSIS_ERROR",
+      "analysis_error": "Candle on non-trading session: 2026-08-26"
+    }
+  ],
+  "results": [],
+  "orders_executed": false,
+  "accuracy_measured": false,
+  "limitation": "One live example cannot establish forecast accuracy, calibration or investment performance."
+}

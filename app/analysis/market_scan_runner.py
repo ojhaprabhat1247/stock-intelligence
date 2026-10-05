@@ -30,6 +30,7 @@ from app.analysis.decision_engine import (
 from app.analysis.unified_catalyst import UnifiedCatalystService
 from app.discovery.integration import apply_discovery_v1
 from app.valuation.integration import apply_valuation
+from app.forecasting.integration import apply_forecast_to_records
 
 
 
@@ -125,6 +126,8 @@ def _apply_fundamentals(
         # before the final scan result is returned, so raw analysis objects are
         # not added to the public record contract.
         if evaluation_mode != "HISTORICAL_REPLAY":
+            enriched["_forecast_v1_history"] = (getattr(service_result, "history", None)
+                if getattr(service_result, "status", None) == "AVAILABLE" else None)
             enriched["_discovery_v1_fundamental_analysis"] = getattr(
                 service_result,
                 "analysis",
@@ -764,6 +767,8 @@ def run_market_scan(
     # trade plan, or execution buckets.
     if scan_context is not None:
         scan_context.decorate(analyzed_records)
+    apply_forecast_to_records(analyzed_records, evaluation_time=current_time,
+        mode=evaluation_mode or "LIVE", scan_items=ready_items)
     discovery_v1_candidates = apply_discovery_v1(
         analyzed_records,
         evaluation_time=current_time,
