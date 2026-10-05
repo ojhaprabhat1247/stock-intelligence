@@ -711,3 +711,39 @@ def test_untagged_reload_of_vintage_rows_selects_the_same_bars(tmp_path):
     for index in (40, 65, 80):
         pd.testing.assert_frame_equal(untagged.as_of(contract(evaluation_time(index))),
                                       item.as_of(contract(evaluation_time(index))))
+
+
+def test_reloaded_vintages_follow_availability_dates_and_stay_deterministic(tmp_path):
+    """Vintage A (available 2025-05-01) and B (2025-06-15) of one candle survive persistence unflattened."""
+    store, storage = ArchiveStore(tmp_path / "a"), run_storage(tmp_path)
+    index = pd.bdate_range("2025-01-01", "2025-04-30")
+    records = []
+    for i, day in enumerate(index):
+        value = 100. + i
+        available = (day.tz_localize("Asia/Kolkata") + pd.Timedelta(hours=15, minutes=31)).isoformat()
+        records.append(HistoricalBarVersion("TEST", "NSE", SOURCE, "1d", day, value - .1, value + 1, value - 1, value,
+            10000., "vendor-v1", VERIFIED, observed_at=available, available_at=available,
+            price_basis="SYNTHETIC_COMPARABLE", comparable_prices_verified=True, provenance_json=BASIS))
+    base = records[-10]
+
+    def vintage(name, delta, known):
+        return replace(base, close=base.close + delta, high=base.high + delta, version=name,
+                       observed_at=known, available_at=known)
+    market = MarketArchive(store)
+    market.ingest(records + [vintage("vendor-A", .5, "2025-05-01T10:00:00+00:00")], source=SOURCE, now=NOW)
+    before_b = load_bar_archive(storage.cache_archive(market.to_bar_archive("TEST")))
+    market.ingest([vintage("vendor-B", .9, "2025-06-15T10:00:00+00:00")], source=SOURCE, now=NOW)
+    item = market.to_bar_archive("TEST")
+    first, second = load_bar_archive(storage.cache_archive(item)), load_bar_archive(storage.cache_archive(item))
+    bundled = load_feature_bundle(json.loads(canonical(feature_bundle(store, ["TEST"], benchmarks=())))).bars("TEST")
+    assert all(type(a) is VintagedBarArchive for a in (before_b, first, second, bundled))
+    assert len(json.loads(first.rows_json)) == len(index) + 2
+    for when, close in (("2025-04-30T12:00:00+00:00", base.close), ("2025-05-20T12:00:00+00:00", base.close + .5),
+                        ("2025-06-14T12:00:00+00:00", base.close + .5), ("2025-07-01T12:00:00+00:00", base.close + .9)):
+        frames = [a.as_of(contract(at(when))) for a in (item, first, second, bundled)]
+        for frame in frames[1:]:
+            pd.testing.assert_frame_equal(frame, frames[0])
+        assert len(frames[0]) == len(index) and frames[0].iloc[-10]["Close"] == close
+        assert (frames[0]["available_at"].map(pd.Timestamp) <= pd.Timestamp(at(when))).all()
+        if when < "2025-06-15":
+            pd.testing.assert_frame_equal(before_b.as_of(contract(at(when))), frames[0])

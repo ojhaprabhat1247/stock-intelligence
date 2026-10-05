@@ -219,13 +219,15 @@ and point-in-time membership, which no available source provides.
 
 ## Tests
 
-`tests/test_historical_archive.py` (54 tests) covers:
+`tests/test_historical_archive.py` (55 tests) covers:
 - the 32 required cases, plus validation edge cases;
 - replay with corrected bar vintages and fail-closed status for unverified archives;
 - persistence: a multi-vintage archive reloaded from storage selects the same vintage, a later vintage does not
   change an earlier replay after reload, legacy plain payloads load unchanged, corruption and unknown kinds
   fail closed, and an offline CLI replay of a persisted multi-vintage bundle gives the same snapshot IDs as the
-  in-memory run;
+  in-memory run. An exact-dates case covers vintage A (available 2025-05-01) and vintage B (2025-06-15) of one
+  candle: after a reload, T=2025-05-20 uses A, T=2025-07-01 uses B, and no future vintage is visible. Three
+  reloads give identical frames, and the frames from before B was added are unchanged;
 - byte identity against `fbcfb0d` of `app/technical_v2`, the Decision/risk engines, `app/discovery`,
   `app/forecasting`, `app/valuation`, `app/fundamentals`, `app/data` and `app/backtesting`. In `app/backtesting`,
   `storage.py` and `runner.py` are excluded: they only gained tagged (de)serialization and `load_feature_bundle`.
