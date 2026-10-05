@@ -47,8 +47,9 @@ def symbol_report(store, symbol, at, receipts, quarantined, start=None, end=None
         base = [r for r in group if not is_reconciliation_revision(r)]
         latest = max(base or group, key=lambda r: (r.available_at is not None, r.available_at or at, r.action_id))
         state = action.state if action else details(latest).get("evidence_state") or latest.verification_status.value
-        is_cancelled = action is not None and lifecycle(action.record) != "ACTIVE"
-        ok = action is not None and action.record.reconciliation_status == "VERIFIED_RECONCILIATION"
+        is_cancelled = action is not None and not action.conflict and lifecycle(action.record) != "ACTIVE"
+        ok = (action is not None and not action.conflict
+              and action.record.reconciliation_status == "VERIFIED_RECONCILIATION")
         if not ok and not is_cancelled:
             unreconciled += 1
         record = action.record if action else latest
@@ -79,9 +80,10 @@ def symbol_report(store, symbol, at, receipts, quarantined, start=None, end=None
         except ArchiveError as error:
             factor = {"safe": False, "reason": str(error)}
     ex_dates = sorted(r.ex_date for r in records)
+    lifecycle_conflicts = sorted(k for k, a in resolved.items() if a.conflict)
     if not records:
         status = "NO_HISTORY"
-    elif conflicts:
+    elif conflicts or lifecycle_conflicts:
         status = "CONFLICT"
     elif unreconciled:
         status = "UNRECONCILED"
@@ -93,7 +95,8 @@ def symbol_report(store, symbol, at, receipts, quarantined, start=None, end=None
     return {"symbol": symbol, "status": status, "total_actions": len(groups), "total_records": len(records),
             "record_counts": counts, "known_at_T": len(resolved), "verified_announcements": verified_announcements,
             "verified_reconciled": reconciled, "unreconciled_share_count_actions": unreconciled,
-            "conflicts": conflicts, "earliest_ex_date": ex_dates[0] if ex_dates else None,
+            "conflicts": conflicts, "effective_history_conflicts": lifecycle_conflicts,
+            "earliest_ex_date": ex_dates[0] if ex_dates else None,
             "latest_ex_date": ex_dates[-1] if ex_dates else None, "share_count_actions": share_rows,
             "range": {"after": start, "through": end, "actions": in_range} if start and end else None,
             "adjustment_factor": factor, "ingest_rejections": dict(sorted(rejections.items())),

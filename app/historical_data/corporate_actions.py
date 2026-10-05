@@ -5,10 +5,17 @@ Records are immutable revisions grouped by action key (details_json
 uses, per action, the latest verified revision available at T plus its
 VERIFIED_RECONCILIATION revision when that is also available at T. Later
 corrections and cancellations are invisible before their own availability.
+
+Effective history is never erased: a revision that cancels or changes the
+ex date/terms of a revision whose ex date had already started (00:00 IST) when
+the revision became available is an EFFECTIVE_HISTORY_CONFLICT unless a
+trusted verifier attested prior_effect_disproved. Ingest rejects such
+revisions; the ledger fails closed if one is present anyway.
 """
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 import json
+from zoneinfo import ZoneInfo
 
 from app.backtesting.archives import ArchiveError
 from app.backtesting.models import utc
@@ -18,6 +25,9 @@ from .models import Reason, RecordType
 SHARE_COUNT_ACTIONS = {"SPLIT", "BONUS"}
 VERIFIED_RECONCILIATION = "VERIFIED_RECONCILIATION"
 DUPLICATE_ACROSS_SOURCES = "CORPORATE_ACTION_DUPLICATE_ACROSS_SOURCES"
+EFFECTIVE_HISTORY_CONFLICT = "CORPORATE_ACTION_EFFECTIVE_HISTORY_CONFLICT"
+IST = ZoneInfo("Asia/Kolkata")
+EFFECT_FIELDS = ("ex_date", "ratio_from", "ratio_to", "cash_amount", "currency")
 
 
 def details(record):
@@ -36,6 +46,26 @@ def lifecycle(record):
     return details(record).get("lifecycle", "ACTIVE")
 
 
+def effective_start(ex_date):
+    """Conservative start of an action's economic effect: 00:00 IST on the ex date."""
+    return utc(datetime.combine(date.fromisoformat(str(ex_date)), time(0), IST))
+
+
+def changes_effect(new, old):
+    return (lifecycle(new) != lifecycle(old) or details(new).get("rights_price") != details(old).get("rights_price")
+            or any(getattr(new, f) != getattr(old, f) for f in EFFECT_FIELDS))
+
+
+def prior_effect_disproved(record):
+    return record.is_verified and details(record).get("prior_effect_disproved") is True
+
+
+def erases_effective_history(new, in_force):
+    """True when ``new`` would cancel/alter ``in_force`` after its ex date already started."""
+    return (in_force is not None and lifecycle(in_force) == "ACTIVE" and changes_effect(new, in_force)
+            and new.available_at >= effective_start(in_force.ex_date) and not prior_effect_disproved(new))
+
+
 @dataclass(frozen=True)
 class ResolvedAction:
     """What was known about one action at T."""
@@ -43,6 +73,7 @@ class ResolvedAction:
     record: object
     state: str
     superseded: tuple
+    conflict: str | None = None
 
 
 class CorporateActionLedger:
@@ -68,39 +99,45 @@ class CorporateActionLedger:
 
     @staticmethod
     def _resolve(records, at):
-        """(latest eligible revision or its reconciliation, superseded revisions) at T."""
+        """(latest eligible revision or its reconciliation, superseded revisions, conflict) at T."""
         eligible = [r for r in records if r.eligible_at(at)]
-        revisions = [r for r in eligible if not is_reconciliation_revision(r)]
+        revisions = sorted((r for r in eligible if not is_reconciliation_revision(r)),
+                           key=lambda r: (r.available_at, r.content_hash))
         if not revisions:
-            return None, ()
-        latest_at = max(r.available_at for r in revisions)
-        top = [r for r in revisions if r.available_at == latest_at]
+            return None, (), None
+        top = [r for r in revisions if r.available_at == revisions[-1].available_at]
         if len({r.content_hash for r in top}) > 1:
             raise ArchiveError(Reason.CONFLICTING_EQUAL_VERSION)
         chosen = top[0]
         superseded = tuple(r for r in revisions if r is not chosen)
+        conflict = None
+        for previous, current in zip(revisions, revisions[1:]):
+            if erases_effective_history(current, previous):
+                conflict = EFFECTIVE_HISTORY_CONFLICT
         reconciled = [r for r in eligible if is_reconciliation_revision(r)
                       and details(r)["reconciliation"].get("reconciles_action_id") == chosen.action_id]
         if reconciled:
             chosen = max(reconciled, key=lambda r: (r.available_at, r.content_hash))
-        return chosen, superseded
+        return chosen, superseded, conflict
 
     def resolved_as_of(self, symbol, at):
         at = utc(at)
         result = []
         for key, records in sorted(self.groups(symbol).items()):
-            chosen, superseded = self._resolve(records, at)
+            chosen, superseded, conflict = self._resolve(records, at)
             if chosen is None:
                 continue
-            state = details(chosen).get("evidence_state") or (
+            state = conflict or details(chosen).get("evidence_state") or (
                 VERIFIED_RECONCILIATION if chosen.reconciliation_status == VERIFIED_RECONCILIATION else "VERIFIED")
-            result.append(ResolvedAction(key, chosen, state, superseded))
+            result.append(ResolvedAction(key, chosen, state, superseded, conflict))
         return tuple(result)
 
     def dividends_as_of(self, symbol, at):
         """Causally known, not cancelled dividends. Raw closes are never altered by them."""
-        return tuple(a.record for a in self.resolved_as_of(symbol, at)
-                     if a.record.action_type == "DIVIDEND" and lifecycle(a.record) == "ACTIVE")
+        resolved = [a for a in self.resolved_as_of(symbol, at) if a.record.action_type == "DIVIDEND"]
+        if any(a.conflict for a in resolved):
+            raise ArchiveError(EFFECTIVE_HISTORY_CONFLICT)
+        return tuple(a.record for a in resolved if lifecycle(a.record) == "ACTIVE")
 
     def adjustment_factor(self, symbol, at, *, after, through):
         """Price factor for share-count actions with ex_date in (after, through].
@@ -117,7 +154,9 @@ class CorporateActionLedger:
         for records in self.groups(symbol).values():
             if not any(r.action_type in SHARE_COUNT_ACTIONS for r in records):
                 continue
-            chosen, _ = self._resolve(records, at)
+            chosen, superseded, conflict = self._resolve(records, at)
+            if conflict and any(in_window(r) for r in (chosen, *superseded)):
+                raise ArchiveError(conflict)
             if chosen is None:
                 if any(in_window(r) for r in records if r.action_type in SHARE_COUNT_ACTIONS):
                     unresolved.append(records)

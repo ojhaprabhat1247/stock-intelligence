@@ -49,11 +49,12 @@ RECEIPT_SCHEMA = "corporate-action-ingest-receipt-v1.0"
 RECEIPT_DIR = "corporate_action_runs"
 EXIT_VERIFIED, EXIT_NOT_REPLAYABLE, EXIT_REJECTED, EXIT_CORRUPT = 0, 1, 2, 3
 CONFLICT_REASONS = {Reason.DUPLICATE_IDENTITY_CONFLICT, Reason.CONFLICTING_EQUAL_VERSION, Reason.INCONSISTENT_IDENTITY,
-                    R.REVISION_TARGET_MISSING, R.REVISION_ORDER_INVALID, R.UNEXPLAINED_REVISION}
+                    R.REVISION_TARGET_MISSING, R.REVISION_ORDER_INVALID, R.UNEXPLAINED_REVISION,
+                    R.EFFECTIVE_HISTORY_REVISION}
 METADATA_KEYS = {"source", "exchange", "source_category", "source_reference", "source_document_id", "provenance"}
 ROW_KEYS = {"symbol", "action_type", "action_ref", "version", "ex_date", "record_date", "payment_date", "announced_at",
             "announcement_date", "ratio_from", "ratio_to", "cash_amount", "currency", "rights_price", "lifecycle",
-            "revision_of"}
+            "revision_of", "prior_effect_disproved"}
 
 
 def _malformed(detail):
@@ -175,10 +176,20 @@ def build_evidence(path, cli, *, retrieved_at):
             ratio_from=row.get("ratio_from"), ratio_to=row.get("ratio_to"), cash_amount=row.get("cash_amount"),
             currency=row.get("currency"), rights_price=row.get("rights_price"),
             lifecycle=row.get("lifecycle") or "ACTIVE", revision_of=row.get("revision_of"),
+            prior_effect_disproved=_flag(row.get("prior_effect_disproved")),
             source_reference=meta.get("source_reference"),
             source_document_id=meta.get("source_document_id") or Path(path).name,
             source_document_sha256=document_hash, provenance=provenance))
     return evidence
+
+
+def _flag(value):
+    if value is None or isinstance(value, bool):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text not in ("true", "false"):
+        raise _malformed("prior_effect_disproved must be true or false")
+    return text == "true"
 
 
 def _day(value):

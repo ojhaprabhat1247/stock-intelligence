@@ -14,7 +14,7 @@ technical, decision, membership or daily-capture logic changed. No live trading.
 | `app/historical_data/corporate_action_status.py` | New: read-only coverage/reconciliation status CLI |
 | `app/historical_data/corporate_actions.py` | `CorporateActionLedger` made revision-aware (same factor rule) |
 | `app/historical_data/backtesting_adapter.py` | `archive_status` corporate-action channel now delegates to `CorporateActionLedger.adjustment_factor` |
-| `tests/test_corporate_action_reconciliation.py` | New: 60 tests |
+| `tests/test_corporate_action_reconciliation.py` | New: 66 tests |
 
 `models.py`, `validation.py`, `ingestion.py`, `store.py`, `market_archive.py`, `universe_archive.py`,
 `app/backtesting` and `app/data` are byte-identical to `0a27611` (asserted by tests). No second
@@ -154,9 +154,32 @@ bar files asserted before/after reconciliation and factor calls).
 | `revision_of` names a missing version | `CONFLICT` / `REVISION_TARGET_MISSING` |
 | Correction not strictly later than its target | `CONFLICT` / `REVISION_ORDER_INVALID` |
 | Valid correction | New immutable revision, visible only from its own availability |
-| Cancellation (`lifecycle=CANCELLED`, must name `revision_of` and restate terms) | New revision; earlier replay unchanged, later replay sees `CANCELLED` |
+| Cancellation (`lifecycle=CANCELLED`, must name `revision_of` and restate terms) available before the ex date | New revision; earlier replay unchanged, later replay sees `CANCELLED`; the action never enters a factor |
+| Cancellation or ex-date/terms correction available on/after the in-force revision's ex date | `CONFLICT` / `REVISION_AFTER_EFFECTIVE_DATE_WITHOUT_TRUSTED_PROOF`; not stored |
 
 Nothing is deleted or overwritten.
+
+### Lifecycle and effective-date rule (no retroactive erasure of economic history)
+
+An action's economic effect is taken to start at **00:00 IST on its ex date** (`effective_start`;
+conservative: anything published on the ex date itself counts as after the effect).
+"In force" means the latest verified revision available before the new revision.
+
+| Case | Result |
+|---|---|
+| Planned action, cancellation available before the ex date | Valid. Replay after the cancellation sees `CANCELLED`; no factor when the ex date arrives |
+| Correction moving a future ex date / terms, available before the old ex date | Valid. The old date stops applying only from the correction's availability (no lookahead) |
+| Cancellation/correction available after the ex date, action not yet reconciled | Rejected as conflict; the action stays unreconciled, so adjustment keeps failing closed (`RECONCILIATION_UNVERIFIED`) |
+| Cancellation/correction available after the ex date of a `VERIFIED_RECONCILIATION` action | Rejected as conflict; the historical factor stays applied (never silently 1.0) |
+| Same, but the evidence *claims* the earlier event never happened | Needs the trusted verifier to attest `prior_effect_disproved`; a claim without that proof is `ATTESTATION_MISMATCH` (verified path) or `UNVERIFIED` (generic CLI); neither changes history |
+| Trusted verifier attests `prior_effect_disproved` | The revision is accepted and replaces history only from its own availability; earlier replays are unchanged |
+
+Defence in depth: if such a record reaches the archive by another route, `CorporateActionLedger._resolve`
+flags `CORPORATE_ACTION_EFFECTIVE_HISTORY_CONFLICT` (it walks every consecutive revision pair available
+at T). `adjustment_factor` raises it for any window touching the affected ex dates,
+`dividends_as_of` raises it for dividends, `archive_status` reports it, and `corporate_action_status`
+reports `CONFLICT` with `effective_history_conflicts`. There is no CLI flag for `prior_effect_disproved`;
+a CSV/JSON column only records the claim.
 
 ## CLIs
 
@@ -214,6 +237,7 @@ Findings:
   historical actions cannot be reconciled; future actions can, once the daily capture covers the ex date.
 - Evidence without an ex date cannot be stored (model requires `ex_date`).
 - Cancellations must restate the original terms (model validation requires ratios for SPLIT/BONUS).
+- Effective start is 00:00 IST on the ex date; a cancellation published early on the ex date before the open is still treated as post-effective (fail closed).
 - Price-basis reconciliation cannot separate multiple same-day share-count actions or small ratios.
 - No total-return or theoretical ex-rights adjustments.
 
@@ -224,7 +248,7 @@ as single files; the matching `test_<area>*.py` groups were run instead.
 
 | Command | Result |
 |---|---|
-| `pytest tests/test_corporate_action_reconciliation.py -q` | 60 passed |
+| `pytest tests/test_corporate_action_reconciliation.py -q` | 66 passed |
 | `pytest tests/test_historical_archive.py -q` | 55 passed |
 | `pytest tests/test_backtesting_replay.py tests/test_backtesting_evaluation.py -q` | 69 passed |
 | `pytest tests/test_historical_membership.py -q` | 92 passed |
@@ -234,7 +258,7 @@ as single files; the matching `test_<area>*.py` groups were run instead.
 | `pytest tests/test_forecast*.py -q` | 140 passed |
 | `pytest tests/test_valuation*.py -q` | 131 passed |
 | `pytest tests/test_fundamental*.py -q` | 42 passed |
-| `pytest -q` | 1998 passed, 6 warnings (pre-existing; was 1938) |
+| `pytest -q` | 2004 passed, 6 warnings (pre-existing; was 1938) |
 | `python -m compileall app -q` | exit 0 |
 | `git diff --check` | clean |
 | pyflakes (new/changed files) | clean |
@@ -249,6 +273,18 @@ Ingestion/download time used as historical availability proof: NO
 Unreconciled split/bonus can alter adjustment factor: NO
 Dividend treated as split factor: NO
 Rights treated as split factor: NO
+Raw OHLC rewritten: NO
+Production scoring/weights changed: NO
+Live trading added: NO
+```
+
+## Effective-history review answers
+
+```
+Post-effective cancellation can erase a reconciled split/bonus: NO
+Cancellation before ex-date can suppress future action: YES
+Untrusted CLI cancellation can rewrite history: NO
+Trusted proof required to alter already-effective history: YES
 Raw OHLC rewritten: NO
 Production scoring/weights changed: NO
 Live trading added: NO

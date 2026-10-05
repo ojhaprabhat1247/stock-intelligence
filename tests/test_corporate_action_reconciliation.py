@@ -69,7 +69,8 @@ def document_for(evidence, **overrides):
             "ratio_from": evidence.ratio_from, "ratio_to": evidence.ratio_to, "cash_amount": evidence.cash_amount,
             "currency": evidence.currency, "rights_price": evidence.rights_price, "terms_verified": True,
             "announced": announced.isoformat() if announced else None,
-            "announcement_basis": evidence.announcement_basis.value}
+            "announcement_basis": evidence.announcement_basis.value,
+            "prior_effect_disproved": evidence.prior_effect_disproved}
     data.update(overrides)
     return json.dumps(data, sort_keys=True).encode()
 
@@ -377,20 +378,111 @@ def test_correction_must_be_explicit_and_later(root):
     assert outcomes(receipt) == [("CONFLICT", R.REVISION_TARGET_MISSING)]
 
 
-def test_cancellation_preserved_causally(root):
-    verified_reconciled(root, ev(ratio=(1, 2)), 1000., 500.)
+def test_cancellation_before_ex_date_means_action_never_applied(root):
+    ingest(root, ev(ratio=(1, 2)))
     cancel = ev(ratio=(1, 2), version="v2", revision_of="v1", lifecycle="CANCELLED",
-                announced="2025-08-01T12:00:00+05:30")
+                announced="2025-06-20T12:00:00+05:30")
     receipt, code = ingest(root, cancel)
     assert code == 0, receipt
+    assert outcomes(ingest(root, cancel)[0]) == [("DUPLICATE_VERIFIED", None)]
+    add_bars(root, bar("2025-06-30", 1000., 1000.), bar("2025-07-01", 1001., 1001.))
     book = ledger(root)
-    assert len(book.events(SYM)) == 3
-    assert book.adjustment_factor(SYM, "2025-07-15T00:00:00+00:00", after="2025-06-01", through="2025-07-31") == .5
-    (later,) = book.resolved_as_of(SYM, "2025-08-02T00:00:00+00:00")
-    assert later.state == EvidenceState.CANCELLED.value
-    assert book.adjustment_factor(SYM, "2025-08-02T00:00:00+00:00", after="2025-06-01", through="2025-07-31") == 1.0
+    assert len(book.events(SYM)) == 2
+    (before,) = book.resolved_as_of(SYM, "2025-06-10T00:00:00+00:00")
+    (after,) = book.resolved_as_of(SYM, "2025-06-21T00:00:00+00:00")
+    assert before.state == EvidenceState.VERIFIED_TERMS.value and after.state == EvidenceState.CANCELLED.value
+    for t in ("2025-06-21T00:00:00+00:00", NOW):
+        assert book.adjustment_factor(SYM, t, after="2025-06-01", through="2025-07-31") == 1.0
+    assert reconcile_symbol(root, SYM, now=NOW)[0]["results"][0]["outcome"] == "NOTHING_TO_RECONCILE"
     with pytest.raises(CorporateActionError, match=R.REVISION_TARGET_MISSING):
         decide(ev(lifecycle="CANCELLED"), now=NOW)
+
+
+def test_cancellation_after_ex_date_before_reconciliation_fails_closed(root):
+    ingest(root, ev(ratio=(1, 2)))
+    cancel = ev(ratio=(1, 2), version="v2", revision_of="v1", lifecycle="CANCELLED",
+                announced="2025-07-03T12:00:00+05:30")
+    receipt, code = ingest(root, cancel)
+    assert outcomes(receipt) == [("CONFLICT", R.EFFECTIVE_HISTORY_REVISION)]
+    with pytest.raises(ArchiveError, match=Reason.RECONCILIATION_UNVERIFIED):
+        ledger(root).adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-31")
+
+
+def test_cancellation_after_reconciled_ex_date_never_erases_factor(root):
+    verified_reconciled(root, ev(ratio=(1, 2)), 1000., 500.)
+    bars = (root / "records" / RecordType.BAR.value / f"{SYM}.jsonl").read_bytes()
+    for announced in ("2025-07-01T08:00:00+05:30", "2025-08-01T12:00:00+05:30"):
+        cancel = ev(ratio=(1, 2), version="v2", revision_of="v1", lifecycle="CANCELLED", announced=announced)
+        receipt, code = ingest(root, cancel)
+        assert code == EXIT_REJECTED
+        assert outcomes(receipt) == [("CONFLICT", R.EFFECTIVE_HISTORY_REVISION)]
+    book = ledger(root)
+    assert len(book.events(SYM)) == 2
+    assert book.adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-31") == .5
+    assert (root / "records" / RecordType.BAR.value / f"{SYM}.jsonl").read_bytes() == bars
+    assert archive_status(ArchiveStore(root), [SYM], NOW)[SYM]["corporate_actions"] == "VERIFIED_RECONCILIATION"
+
+
+def test_cancellation_after_ex_date_claiming_prior_cancellation_needs_trusted_proof(root):
+    verified_reconciled(root, ev(ratio=(1, 2)), 1000., 500.)
+    claim = ev(ratio=(1, 2), version="v2", revision_of="v1", lifecycle="CANCELLED",
+               announced="2025-08-01T12:00:00+05:30", prior_effect_disproved=True,
+               doc_overrides={"prior_effect_disproved": False})
+    receipt, code = ingest(root, claim)
+    assert code == EXIT_REJECTED and outcomes(receipt) == [("REJECTED", R.ATTESTATION_MISMATCH)]
+    receipt, code = ingest(root, claim, verify=False, allow_unverified=True)
+    assert outcomes(receipt) == [("ARCHIVED_UNVERIFIED", None)]
+    assert details([r for r in ledger(root).events(SYM) if not r.is_verified][0])["prior_effect_disproved"] is False
+    assert ledger(root).adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-31") == .5
+    proven = ev(ratio=(1, 2), version="v3", revision_of="v1", lifecycle="CANCELLED",
+                announced="2025-08-02T12:00:00+05:30", prior_effect_disproved=True)
+    receipt, code = ingest(root, proven)
+    assert code == 0, receipt
+    book = ledger(root)
+    assert book.adjustment_factor(SYM, "2025-08-01T00:00:00+00:00", after="2025-06-01", through="2025-07-31") == .5
+    assert book.adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-31") == 1.0
+
+
+def test_correction_to_future_ex_date_does_not_alter_completed_action(root):
+    verified_reconciled(root, ev(ratio=(1, 2)), 1000., 500.)
+    moved = ev(ratio=(1, 2), version="v2", revision_of="v1", ex="2025-09-01", announced="2025-08-01T12:00:00+05:30")
+    receipt, code = ingest(root, moved)
+    assert outcomes(receipt) == [("CONFLICT", R.EFFECTIVE_HISTORY_REVISION)]
+    book = ledger(root)
+    assert book.adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-31") == .5
+    assert book.adjustment_factor(SYM, NOW, after="2025-07-31", through="2025-12-31") == 1.0
+
+
+def test_correction_to_ex_date_before_effect_is_causal(root):
+    ingest(root, ev(ratio=(1, 2)))
+    moved = ev(ratio=(1, 2), version="v2", revision_of="v1", ex="2025-07-15", announced="2025-06-20T12:00:00+05:30")
+    receipt, code = ingest(root, moved)
+    assert code == 0, receipt
+    book = ledger(root)
+    (before,) = book.resolved_as_of(SYM, "2025-06-10T00:00:00+00:00")
+    (after,) = book.resolved_as_of(SYM, "2025-06-21T00:00:00+00:00")
+    assert (before.record.ex_date, after.record.ex_date) == ("2025-07-01", "2025-07-15")
+    add_bars(root, bar("2025-07-14", 1000., 1000.), bar("2025-07-15", 500., 500.))
+    assert reconcile_symbol(root, SYM, now=NOW)[1] == 0
+    assert book.adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-10") == 1.0
+    assert book.adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-31") == .5
+
+
+def test_ledger_fails_closed_on_stored_effective_history_conflict(root):
+    verified_reconciled(root, ev(ratio=(1, 2)), 1000., 500.)
+    cancel = decide(trusted(ev(ratio=(1, 2), version="v2", revision_of="v1", lifecycle="CANCELLED",
+                               announced="2025-08-01T12:00:00+05:30")), now=NOW).record
+    with ArchiveLock(root, purpose="test-bypass"):
+        assert ledger(root).ingest([cancel], source=cancel.source, now=NOW).accepted
+    book = ledger(root)
+    assert book.adjustment_factor(SYM, "2025-07-15T00:00:00+00:00", after="2025-06-01", through="2025-07-31") == .5
+    with pytest.raises(ArchiveError, match="CORPORATE_ACTION_EFFECTIVE_HISTORY_CONFLICT"):
+        book.adjustment_factor(SYM, NOW, after="2025-06-01", through="2025-07-31")
+    assert book.adjustment_factor(SYM, NOW, after="2025-07-31", through="2025-12-31") == 1.0
+    report = corporate_action_status(root, [SYM], at=NOW)
+    assert report["status"] == "CONFLICT" and report["symbols"][0]["effective_history_conflicts"]
+    channel = archive_status(ArchiveStore(root), [SYM], NOW)[SYM]["corporate_actions"]
+    assert channel == "CORPORATE_ACTION_EFFECTIVE_HISTORY_CONFLICT"
 
 
 def test_duplicate_is_idempotent(root):

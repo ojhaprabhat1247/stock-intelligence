@@ -39,7 +39,7 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from app.backtesting.models import utc
-from .corporate_actions import SHARE_COUNT_ACTIONS, action_key, details
+from .corporate_actions import SHARE_COUNT_ACTIONS, action_key, details, erases_effective_history
 from .market_archive import MarketArchive
 from .membership import AvailabilityBasis, publication_available_at
 from .models import (CORPORATE_ACTION_TYPES, SYMBOL_PATTERN, CorporateActionEvent, RecordValidationError,
@@ -72,6 +72,7 @@ class CorporateActionReason:
     REVISION_TARGET_MISSING = "REVISION_TARGET_MISSING"
     REVISION_ORDER_INVALID = "REVISION_ORDER_INVALID"
     UNEXPLAINED_REVISION = "UNEXPLAINED_SAME_ACTION_REVISION"
+    EFFECTIVE_HISTORY_REVISION = "REVISION_AFTER_EFFECTIVE_DATE_WITHOUT_TRUSTED_PROOF"
     RECONCILIATION_NOT_APPLICABLE = "RECONCILIATION_NOT_APPLICABLE"
     RECONCILIATION_PREREQUISITE = "RECONCILIATION_REQUIRES_VERIFIED_TERMS"
     RECONCILIATION_BARS_UNAVAILABLE = "RECONCILIATION_VERIFIED_BARS_UNAVAILABLE"
@@ -211,6 +212,7 @@ class CorporateActionEvidence:
     rights_price: float | None = None
     lifecycle: Lifecycle = Lifecycle.ACTIVE
     revision_of: str | None = None
+    prior_effect_disproved: bool = False
     source_reference: str | None = None
     source_document_id: str | None = None
     source_document_sha256: str | None = None
@@ -240,6 +242,8 @@ class CorporateActionEvidence:
                 raise CorporateActionError(R.MALFORMED_SOURCE, name)
         if self.revision_of is not None and not REF_PATTERN.fullmatch(str(self.revision_of)):
             raise CorporateActionError(R.MALFORMED_SOURCE, "revision_of")
+        if not isinstance(self.prior_effect_disproved, bool):
+            raise CorporateActionError(R.MALFORMED_SOURCE, "prior_effect_disproved")
         for name in ("ex_date", "record_date", "payment_date"):
             put(name, _day(getattr(self, name), name))
         for name in ("ratio_from", "ratio_to", "cash_amount", "rights_price"):
@@ -289,6 +293,7 @@ class TrustedCorporateActionAttestation:
     rights_price: float | None
     terms_verified: bool
     basis: str
+    prior_effect_disproved: bool = False
 
 
 @dataclass(frozen=True)
@@ -344,7 +349,8 @@ def attest(verifier_name, evidence, document):
             _number(facts.get("ratio_from"), "ratio_from"), _number(facts.get("ratio_to"), "ratio_to"),
             _number(facts.get("cash_amount"), "cash_amount"),
             str(facts["currency"]).upper() if facts.get("currency") else None,
-            _number(facts.get("rights_price"), "rights_price"), facts.get("terms_verified") is True, str(facts["basis"]))
+            _number(facts.get("rights_price"), "rights_price"), facts.get("terms_verified") is True, str(facts["basis"]),
+            facts.get("prior_effect_disproved") is True)
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         if isinstance(error, CorporateActionError):
             raise
@@ -424,6 +430,9 @@ def _attestation_reasons(evidence, attestation):
         fact = getattr(attestation, name)
         if fact is not None and fact != getattr(evidence, name):
             reasons.append(R.ATTESTATION_MISMATCH)
+    if attestation.prior_effect_disproved != evidence.prior_effect_disproved:
+        # Claiming that an already-started action never took effect needs the verifier's own proof.
+        reasons.append(R.ATTESTATION_MISMATCH)
     if not attestation.terms_verified:
         reasons.append(R.TERMS_UNVERIFIED)
     return reasons
@@ -432,6 +441,7 @@ def _attestation_reasons(evidence, attestation):
 def _details(evidence, state, reasons, extra=None):
     value = {"action_key": evidence.action_key, "action_ref": evidence.action_ref, "version": evidence.version,
              "revision_of": evidence.revision_of, "lifecycle": evidence.lifecycle.value, "evidence_state": state.value,
+             "prior_effect_disproved": evidence.prior_effect_disproved and state != EvidenceState.UNVERIFIED,
              "adjustment_support": ADJUSTMENT_SUPPORT.get(evidence.action_type, "UNSUPPORTED_V1"),
              "payment_date": evidence.payment_date, "rights_price": evidence.rights_price,
              "unverified_reasons": list(reasons)}
@@ -520,6 +530,11 @@ def plan_revisions(decisions, existing):
                 reason = R.REVISION_ORDER_INVALID
         elif same:
             reason = R.UNEXPLAINED_REVISION
+        if not reason:
+            earlier = [r for r in same if r.available_at < record.available_at]
+            in_force = max(earlier, key=lambda r: (r.available_at, r.content_hash)) if earlier else None
+            if erases_effective_history(record, in_force):
+                reason = R.EFFECTIVE_HISTORY_REVISION
         if reason:
             rejected.append((reason, decision))
             continue
