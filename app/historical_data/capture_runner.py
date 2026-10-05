@@ -7,9 +7,10 @@ Exit codes: 0 completed, 1 partial, 2 blocked.
 import argparse
 from datetime import timedelta
 import json
+import math
 import sys
 
-from .daily_bar_capture import (DEFAULT_BENCHMARKS, SETTLEMENT_DELAY, CaptureReason, CaptureUnavailable,
+from .daily_bar_capture import (DEFAULT_BENCHMARKS, MIN_VERIFIED_SETTLEMENT_DELAY, CaptureReason, CaptureUnavailable,
                                 DailyBarCapture, MarketDataProviderAdapter, receipt_path)
 from .store import ArchiveStore
 
@@ -36,6 +37,17 @@ def adapter(name, benchmarks):
         return UnavailableProvider(name)
 
 
+def settlement_minutes(value):
+    minimum = MIN_VERIFIED_SETTLEMENT_DELAY.total_seconds() / 60
+    try:
+        minutes = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a number") from None
+    if not math.isfinite(minutes) or minutes < minimum:
+        raise argparse.ArgumentTypeError(f"must be a finite number of minutes >= {minimum:g}")
+    return minutes
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Capture the latest completed daily session into the archive.")
     parser.add_argument("--symbols", default="", help="Comma-separated exchange symbols, e.g. RELIANCE,TCS")
@@ -48,7 +60,9 @@ def parse_args(argv=None):
     parser.add_argument("--archive-root", default=DEFAULT_ROOT)
     parser.add_argument("--session-date", help="Must equal the latest completed session; default resolves it")
     parser.add_argument("--revision", type=int, default=1, help="Explicit provider revision number for a new vintage")
-    parser.add_argument("--settlement-minutes", type=float, default=SETTLEMENT_DELAY.total_seconds() / 60)
+    parser.add_argument("--settlement-minutes", type=settlement_minutes,
+                        default=MIN_VERIFIED_SETTLEMENT_DELAY.total_seconds() / 60,
+                        help="Delay after the verified close before capture; may only be raised above the 60 minute minimum")
     return parser.parse_args(argv)
 
 

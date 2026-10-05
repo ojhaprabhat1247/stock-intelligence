@@ -568,3 +568,90 @@ def test_data_providers_backtesting_and_archive_core_unchanged():
     unchanged("app/data", "app/backtesting", "app/fundamentals", "app/historical_data/models.py",
               "app/historical_data/validation.py", "app/historical_data/ingestion.py", "app/historical_data/store.py",
               "app/historical_data/market_archive.py", "app/historical_data/manifests.py")
+
+
+# ---- settlement-delay trust policy ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("delay", [timedelta(0), timedelta(minutes=-5), timedelta(minutes=59, seconds=59), 30, None])
+def test_delay_below_policy_minimum_fails_before_provider_call_or_write(store, delay):
+    provider = FakeProvider()
+    with pytest.raises(ValueError, match="settlement delay"):
+        run(store, provider, settlement_delay=delay)
+    assert not provider.calls and not store.root.exists()
+
+
+def test_resolve_session_rejects_weakened_delay():
+    with pytest.raises(ValueError, match="settlement delay"):
+        capture_module.resolve_session("NSE", utc(AFTER_CLOSE), settlement_delay=timedelta(minutes=1))
+
+
+def test_default_delay_is_policy_minimum():
+    assert capture_module.SETTLEMENT_DELAY == capture_module.MIN_VERIFIED_SETTLEMENT_DELAY == timedelta(minutes=60)
+    assert capture_runner.parse_args(["--symbols", "TCS"]).settlement_minutes == 60
+
+
+@pytest.mark.parametrize("start,expected", [("2026-10-05T16:29:58+05:30", Outcome.REJECTED),
+                                            ("2026-10-05T16:29:59+05:30", Outcome.ARCHIVED)])
+def test_exactly_sixty_minutes_after_close_is_allowed(store, start, expected):
+    receipt = run(store, FakeProvider(), start)
+    assert outcome(receipt)[0] == expected
+    if expected == Outcome.ARCHIVED:
+        assert bars(store)[0].observed_at >= utc("2026-10-05T16:30:00+05:30")
+    else:
+        assert outcome(receipt)[1] == R.SESSION_NOT_COMPLETED and not bars(store)
+
+
+@pytest.mark.parametrize("start,expected", [("2026-10-05T16:59:58+05:30", Outcome.REJECTED),
+                                            ("2026-10-05T16:59:59+05:30", Outcome.ARCHIVED)])
+def test_larger_conservative_delay_is_allowed(store, start, expected):
+    receipt = run(store, FakeProvider(), start, settlement_delay=timedelta(minutes=90))
+    assert outcome(receipt)[0] == expected and receipt.settlement_delay_minutes == 90
+
+
+@pytest.mark.parametrize("start,expected", [("2026-11-08T20:14:58+05:30", Outcome.REJECTED),
+                                            ("2026-11-08T20:14:59+05:30", Outcome.ARCHIVED)])
+def test_special_session_uses_special_close_plus_same_minimum(store, calendar_dir, start, expected):
+    write_calendar(calendar_dir, **special())
+    receipt = run(store, FakeProvider(data={"TEST": rows("2026-11-08")}), start)
+    assert outcome(receipt)[0] == expected
+    if expected == Outcome.ARCHIVED:
+        assert receipt.session_date == "2026-11-08" and receipt.session_close == "2026-11-08T19:15:00+05:30"
+    else:
+        assert outcome(receipt)[1] == R.SESSION_NOT_COMPLETED and not bars(store)
+
+
+@pytest.mark.parametrize("minutes", ["0", "-5", "59", "59.99", "nan", "inf", "-inf", "abc"])
+def test_cli_cannot_weaken_delay_and_fails_before_provider_or_archive(tmp_path, monkeypatch, minutes):
+    calls = []
+    monkeypatch.setattr(capture_module, "utc_now", Clock(AFTER_CLOSE))
+    monkeypatch.setattr(capture_runner, "adapter", lambda name, benchmarks: calls.append(name) or FakeProvider(name))
+    root = tmp_path / "archive"
+    with pytest.raises(SystemExit) as raised:
+        capture_runner.main(["--symbols", "TCS", "--archive-root", str(root), f"--settlement-minutes={minutes}"])
+    assert raised.value.code == 2 and not calls and not root.exists()
+
+
+@pytest.mark.parametrize("minutes,archived", [("60", 1), ("90", 0)])
+def test_cli_accepts_minimum_and_conservative_delay(tmp_path, monkeypatch, capsys, minutes, archived):
+    monkeypatch.setattr(capture_module, "utc_now", Clock("2026-10-05T16:45:00+05:30"))
+    monkeypatch.setattr(capture_runner, "adapter", lambda name, benchmarks: FakeProvider(name))
+    code = capture_runner.main(["--symbols", "TCS", "--archive-root", str(tmp_path), "--settlement-minutes", minutes])
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["counts"]["ARCHIVED"] == archived and code == (0 if archived else 2)
+
+
+@pytest.mark.parametrize("start", ["2026-10-05T15:31:00+05:30", "2026-10-05T16:00:00+05:30",
+                                   "2026-10-05T16:29:58+05:30"])
+def test_verified_vintage_cannot_be_produced_before_regular_close_plus_minimum(store, start):
+    provider = FakeProvider()
+    receipt = run(store, provider, start)
+    assert outcome(receipt) == (Outcome.REJECTED, R.SESSION_NOT_COMPLETED)
+    assert not provider.calls and not bars(store) and receipt.counts["ARCHIVED"] == 0
+
+
+def test_every_archived_vintage_starts_fetch_at_or_after_close_plus_minimum(store):
+    receipt = run(store, FakeProvider(), "2026-10-05T16:29:59+05:30", symbols=("AAA", "BBB", "CCC"))
+    minimum = utc("2026-10-05T15:30:00+05:30") + capture_module.MIN_VERIFIED_SETTLEMENT_DELAY
+    assert receipt.counts["ARCHIVED"] == 3
+    for result in receipt.results:
+        assert utc(result.fetch_started_at) >= minimum and utc(result.observed_at) >= minimum

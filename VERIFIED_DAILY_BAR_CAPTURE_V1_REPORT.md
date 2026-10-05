@@ -37,7 +37,7 @@ New files:
 |---|---|
 | `app/historical_data/daily_bar_capture.py` | Provider contract, Yahoo/Angel adapter, session resolution, capture orchestration, receipts |
 | `app/historical_data/capture_runner.py` | CLI/job boundary (`python -m app.historical_data.capture_runner`) |
-| `tests/test_daily_bar_capture.py` | 66 tests (all 34 required categories plus extra edge cases) |
+| `tests/test_daily_bar_capture.py` | 93 tests (all 34 required categories, settlement-delay policy, extra edge cases) |
 | `validate_daily_bar_capture.py` | Small real validation script |
 | `daily_bar_capture_real_validation.json` | Output of the real validation |
 | `VERIFIED_DAILY_BAR_CAPTURE_V1_REPORT.md` | This report |
@@ -92,7 +92,19 @@ stricter defensible availability timestamp, so V1 uses only acquisition clocks. 
 session_close + settlement_delay <= fetch_started_at <= observed_at <= available_at < next_session_open
 ```
 
-The settlement delay defaults to 60 minutes (`--settlement-minutes`).
+The settlement delay is a trust-policy minimum, `MIN_VERIFIED_SETTLEMENT_DELAY = 60 minutes`. It can only be raised:
+`DailyBarCapture` and `resolve_session` raise `ValueError` for any delay that is not a `timedelta` >= 60 minutes,
+and the CLI's `--settlement-minutes` rejects zero, negative, NaN, infinite or < 60 values with an argparse error
+(exit 2). Both checks run before any provider is built or called and before anything is written. Special
+sessions use their own close plus the same minimum (e.g. 19:15 close -> capture from 20:15). There is no
+test-only bypass: tests keep the 60 minute minimum and control timing with injected clocks.
+
+```
+Minimum verified settlement delay weakened by runtime config: NO
+Invalid delay can call provider: NO
+Invalid delay can write archive: NO
+Special session uses same minimum delay policy: YES
+```
 
 ## Session-completion and calendar rules
 
@@ -219,7 +231,7 @@ returns a complete row inside the window (or once Angel One credentials are conf
 
 ## Tests
 
-`tests/test_daily_bar_capture.py`: 66 passed. Coverage of the 34 required categories:
+`tests/test_daily_bar_capture.py`: 93 passed. Coverage of the 34 required categories:
 
 | # | Category | Test(s) |
 |---|---|---|
@@ -251,13 +263,14 @@ returns a complete row inside the window (or once Angel One credentials are conf
 | 28 | Archive checksum valid | `test_archive_checksum_valid_and_corruption_blocks_capture` |
 | 29 | Replay consumes captured vintage | `test_replay_consumes_captured_verified_vintages` |
 | 30–34 | Technical V2 / Decision / Discovery / Forecast / Valuation unchanged | byte-identity tests against `b281837`, plus `test_data_providers_backtesting_and_archive_core_unchanged` |
+| – | Settlement-delay minimum | `test_delay_below_policy_minimum_fails_before_provider_call_or_write`, `test_resolve_session_rejects_weakened_delay`, `test_default_delay_is_policy_minimum`, `test_exactly_sixty_minutes_after_close_is_allowed`, `test_larger_conservative_delay_is_allowed`, `test_special_session_uses_special_close_plus_same_minimum`, `test_verified_vintage_cannot_be_produced_before_regular_close_plus_minimum`, `test_every_archived_vintage_starts_fetch_at_or_after_close_plus_minimum`, `test_cli_cannot_weaken_delay_and_fails_before_provider_or_archive`, `test_cli_accepts_minimum_and_conservative_delay` |
 | – | CLI job boundary | `test_cli_job_decides_eligibility_and_writes_receipt`, `test_cli_unknown_provider_blocks_without_fallback` |
 
 Validation commands:
 
 | Command | Result |
 |---|---|
-| `pytest tests/test_daily_bar_capture.py -q` | 66 passed |
+| `pytest tests/test_daily_bar_capture.py -q` | 93 passed |
 | `pytest tests/test_historical_archive.py -q` | 55 passed |
 | `pytest tests/test_backtesting_replay.py tests/test_backtesting_evaluation.py -q` | 69 passed |
 | `pytest tests/test_forecast*.py -q` | 140 passed |
@@ -265,7 +278,7 @@ Validation commands:
 | `pytest tests/test_discovery*.py -q` | 42 passed |
 | `pytest tests/test_technical_v2*.py -q` | 78 passed |
 | `pytest tests/test_fundamental*.py -q` | 42 passed |
-| `pytest -q` | 1759 passed, 6 pre-existing warnings (was 1693) |
+| `pytest -q` | 1786 passed, 6 pre-existing warnings (was 1693) |
 | `python -m compileall app -q` | exit 0 |
 | `git diff --check` | clean |
 | pyflakes (new files) | clean |
@@ -276,7 +289,7 @@ Validation commands:
 python -m app.historical_data.capture_runner --symbols RELIANCE,TCS,INFY --benchmarks ^NSEI
 # options: --provider ANGEL_ONE  --verify-provider YAHOO  --require-corroboration
 #          --symbols-file symbols.txt  --archive-root storage/historical_archive
-#          --settlement-minutes 60  --revision 2 (explicit new provider vintage)
+#          --settlement-minutes 90 (only >= 60 allowed)  --revision 2 (explicit new provider vintage)
 ```
 
 Schedule it once or more each evening after the close, e.g. 17:30 and 21:00 IST (Windows Task Scheduler or

@@ -30,7 +30,9 @@ from .validation import impossible_ohlc
 
 CAPTURE_SCHEMA_VERSION = "daily-bar-capture-v1.0"
 IST = ZoneInfo("Asia/Kolkata")
-SETTLEMENT_DELAY = timedelta(minutes=60)
+# Trust-policy minimum between the verified session close and the start of a verified capture.
+MIN_VERIFIED_SETTLEMENT_DELAY = timedelta(minutes=60)
+SETTLEMENT_DELAY = MIN_VERIFIED_SETTLEMENT_DELAY
 # Absolute rupee tolerance for formatting/rounding differences between providers only.
 PRICE_TOLERANCE = 0.01
 PRICE_FIELDS = ("open", "high", "low", "close")
@@ -271,6 +273,13 @@ def load_receipt(path):
     return CaptureRunReceipt.from_dict(line["receipt"])
 
 
+def validate_settlement_delay(delay):
+    """Only the policy minimum or a more conservative delay may produce VERIFIED_POINT_IN_TIME bars."""
+    if not isinstance(delay, timedelta) or delay < MIN_VERIFIED_SETTLEMENT_DELAY:
+        raise ValueError(f"settlement delay must be a timedelta >= {MIN_VERIFIED_SETTLEMENT_DELAY}")
+    return delay
+
+
 def _local(stamp):
     return utc(stamp).astimezone(IST)
 
@@ -300,6 +309,7 @@ def _bounds(day, exchange):
 
 def resolve_session(exchange, now, requested=None, settlement_delay=SETTLEMENT_DELAY):
     """(session_date, close, next_open, calendar_identity) for the only capturable session at ``now``."""
+    validate_settlement_delay(settlement_delay)
     local = _local(now)
     calendars = _calendar_identity(exchange, [local.year])
     for value in calendars.values():
@@ -402,7 +412,7 @@ class DailyBarCapture:
         self.primary, self.verifiers = providers[0], providers[1:]
         self.exchange = exchange.strip().upper()
         self.clock = clock or (lambda: utc_now())
-        self.settlement_delay = settlement_delay
+        self.settlement_delay = validate_settlement_delay(settlement_delay)
         self.require_corroboration = require_corroboration
         self.price_tolerance = price_tolerance
         self.receipt_root = Path(receipt_root) if receipt_root is not None else store.root
