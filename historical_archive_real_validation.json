@@ -1,0 +1,171 @@
+{
+  "archive_status_now": {
+    "*universe": "VERIFIED_MEMBERSHIP_SNAPSHOT_REQUIRED",
+    "RELIANCE": {
+      "bars": "HISTORICAL_BAR_VERSIONS_UNVERIFIED",
+      "corporate_actions": "NONE_RECORDED_IN_BAR_RANGE",
+      "fundamentals": "VERIFIED_POINT_IN_TIME",
+      "sector": "HISTORICAL_SECTOR_CLASSIFICATION_UNAVAILABLE"
+    },
+    "TCS": {
+      "bars": "HISTORICAL_BAR_VERSIONS_UNVERIFIED",
+      "corporate_actions": "NONE_RECORDED_IN_BAR_RANGE",
+      "fundamentals": "VERIFIED_POINT_IN_TIME",
+      "sector": "HISTORICAL_SECTOR_CLASSIFICATION_UNAVAILABLE"
+    }
+  },
+  "classification_totals": {
+    "CURRENT_ONLY_UNVERIFIED": 143,
+    "REJECTED": 2,
+    "VERIFIED_POINT_IN_TIME": 20
+  },
+  "errors": [],
+  "generated_at": "2026-10-05T19:16:00.577801+00:00",
+  "manifests": [
+    {
+      "accepted": 8,
+      "archive_id": "bar_version:YAHOO_FINANCE_CURRENT:c5fd448fcc86305c81e990bf",
+      "content_version": "c5fd448fcc86305c81e990bfc362b4dc9ad9f05a64a96a56ff6ea714666bf45f",
+      "date_range": [
+        "2026-09-22",
+        "2026-10-01"
+      ],
+      "duplicates": 0,
+      "point_in_time_guarantee": "NONE_UNVERIFIED_RECORDS_CANNOT_AUTHORIZE_REPLAY",
+      "record_type": "bar_version",
+      "rejected": 1,
+      "rejection_reasons": {
+        "IMPOSSIBLE_OHLC": 1
+      },
+      "source": "YAHOO_FINANCE_CURRENT",
+      "symbol_count": 1,
+      "verification_counts": {
+        "CURRENT_ONLY_UNVERIFIED": 8
+      },
+      "verification_status": "UNVERIFIED"
+    },
+    {
+      "accepted": 35,
+      "archive_id": "corporate_action:YAHOO_FINANCE_CURRENT:7108602860da76d60404895e",
+      "content_version": "7108602860da76d60404895e5a94f40292f2d737b7faf8d78a43afe0927f6550",
+      "date_range": [
+        "1996-05-24",
+        "2026-06-05"
+      ],
+      "duplicates": 0,
+      "point_in_time_guarantee": "NONE_UNVERIFIED_RECORDS_CANNOT_AUTHORIZE_REPLAY",
+      "record_type": "corporate_action",
+      "rejected": 0,
+      "rejection_reasons": {},
+      "source": "YAHOO_FINANCE_CURRENT",
+      "symbol_count": 1,
+      "verification_counts": {
+        "CURRENT_ONLY_UNVERIFIED": 35
+      },
+      "verification_status": "UNVERIFIED"
+    },
+    {
+      "accepted": 10,
+      "archive_id": "fundamental_revision:NSE_INTEGRATED_FILING:b67c49c21f94d41959b3c5bf",
+      "content_version": "b67c49c21f94d41959b3c5bf23fcf3b31fd5382c76203cbed4f864627ae7e132",
+      "date_range": [
+        "2025-09-30",
+        "2026-06-30"
+      ],
+      "duplicates": 0,
+      "parse_failures": [],
+      "point_in_time_guarantee": "REPLAY_AT_T_CONSUMES_ONLY_VERIFIED_RECORDS_WITH_OBSERVED_AT_LE_AVAILABLE_AT_LE_T",
+      "record_type": "fundamental_revision",
+      "rejected": 0,
+      "rejection_reasons": {},
+      "source": "NSE_INTEGRATED_FILING",
+      "symbol_count": 1,
+      "verification_counts": {
+        "VERIFIED_POINT_IN_TIME": 10
+      },
+      "verification_status": "VERIFIED_POINT_IN_TIME"
+    },
+    {
+      "accepted": 8,
+      "archive_id": "bar_version:YAHOO_FINANCE_CURRENT:ff0f9fbf85a987ccfb7eeb70",
+      "content_version": "ff0f9fbf85a987ccfb7eeb70fad80506622122f20fe8a8a92e3a552def01fe39",
+      "date_range": [
+        "2026-09-22",
+        "2026-10-01"
+      ],
+      "duplicates": 0,
+      "point_in_time_guarantee": "NONE_UNVERIFIED_RECORDS_CANNOT_AUTHORIZE_REPLAY",
+      "record_type": "bar_version",
+      "rejected": 1,
+      "rejection_reasons": {
+        "IMPOSSIBLE_OHLC": 1
+      },
+      "source": "YAHOO_FINANCE_CURRENT",
+      "symbol_count": 1,
+      "verification_counts": {
+        "CURRENT_ONLY_UNVERIFIED": 8
+      },
+      "verification_status": "UNVERIFIED"
+    },
+    {
+      "accepted": 92,
+      "archive_id": "corporate_action:YAHOO_FINANCE_CURRENT:4f47f60fc4cfbeffb9dd7c30",
+      "content_version": "4f47f60fc4cfbeffb9dd7c3043dda3a116cdf48db2d3e4202de1f7bceb316d4b",
+      "date_range": [
+        "2004-10-28",
+        "2026-07-15"
+      ],
+      "duplicates": 0,
+      "point_in_time_guarantee": "NONE_UNVERIFIED_RECORDS_CANNOT_AUTHORIZE_REPLAY",
+      "record_type": "corporate_action",
+      "rejected": 0,
+      "rejection_reasons": {},
+      "source": "YAHOO_FINANCE_CURRENT",
+      "symbol_count": 1,
+      "verification_counts": {
+        "CURRENT_ONLY_UNVERIFIED": 92
+      },
+      "verification_status": "UNVERIFIED"
+    },
+    {
+      "accepted": 10,
+      "archive_id": "fundamental_revision:NSE_INTEGRATED_FILING:35770fdcb4842e7ceb374b50",
+      "content_version": "35770fdcb4842e7ceb374b50b9b5ff6fd5278a1851a32388908506ff5f7120b6",
+      "date_range": [
+        "2025-09-30",
+        "2026-06-30"
+      ],
+      "duplicates": 0,
+      "parse_failures": [],
+      "point_in_time_guarantee": "REPLAY_AT_T_CONSUMES_ONLY_VERIFIED_RECORDS_WITH_OBSERVED_AT_LE_AVAILABLE_AT_LE_T",
+      "record_type": "fundamental_revision",
+      "rejected": 0,
+      "rejection_reasons": {},
+      "source": "NSE_INTEGRATED_FILING",
+      "symbol_count": 1,
+      "verification_counts": {
+        "VERIFIED_POINT_IN_TIME": 10
+      },
+      "verification_status": "VERIFIED_POINT_IN_TIME"
+    }
+  ],
+  "sector": {
+    "note": "No historical classification source; current sector configuration is never backdated.",
+    "status": "HISTORICAL_SECTOR_CLASSIFICATION_UNAVAILABLE"
+  },
+  "store_verification": {
+    "bar_version": 16,
+    "corporate_action": 127,
+    "fundamental_revision": 20,
+    "sector_snapshot": 0,
+    "universe_snapshot": 0
+  },
+  "symbols": [
+    "RELIANCE",
+    "TCS"
+  ],
+  "universe": {
+    "note": "No historical membership source; current Angel master is never backdated.",
+    "status": "VERIFIED_MEMBERSHIP_SNAPSHOT_REQUIRED"
+  }
+}
