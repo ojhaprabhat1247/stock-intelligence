@@ -8,18 +8,29 @@ Clocks:
 - available_at: when the membership was publicly available, attested by the
   source (publication timestamp, or end of the publication day in IST when only
   a date is published). Never the download or ingestion time.
-- archive observed_at: set to available_at, i.e. the earliest instant the market
-  could observe it. Our own retrieval time (evidence.observed_at) is kept in
-  the ingest receipt, so re-ingesting an identical document stays a DUPLICATE.
+- MembershipEvidence.retrieved_at: OUR local retrieval time. It is kept only in
+  the ingest receipt (``retrieved_at``) and never becomes availability.
+- Stored HistoricalUniverseSnapshot.observed_at (verified records only): the
+  attested_public_observation_at, and available_at the
+  attested_public_availability_at. observed_at is set equal to available_at because the
+  archive core requires observed_at <= available_at. It is not our retrieval
+  time. Keeping retrieval time out of the record also makes re-ingesting an
+  identical document a DUPLICATE.
 
-A record is VERIFIED_POINT_IN_TIME only when an official historical source
-proves both the effective date and the publication availability, and the list
-is complete for its claimed universe. Anything else is stored (when allowed)
-as UNVERIFIED evidence without clocks, which replay can never select.
+Trust boundary: operator-supplied metadata (CLI flags, file fields such as
+source_category, dates, counts, ``complete``, source_reference) are evidence
+CLAIMS only. A record is VERIFIED_POINT_IN_TIME only when a trusted,
+source-specific verifier registered in code (TRUSTED_VERIFIERS) independently
+establishes the document identity, membership, effective date and publication
+availability from the source document itself, and its issued attestation
+matches every claim. No such verifier exists yet, so real verified ingestion is
+unavailable. Everything else is stored (when allowed) as UNVERIFIED evidence
+without clocks, which replay can never select.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from enum import Enum
+from hashlib import sha256
 import re
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -54,6 +65,10 @@ class MembershipReason:
     CONFLICTING_SOURCE_REVISION = "CONFLICTING_SOURCE_REVISION"
     REVISION_TARGET_MISSING = "REVISION_TARGET_MISSING"
     REVISION_ORDER_INVALID = "REVISION_ORDER_INVALID"
+    TRUSTED_VERIFIER_ATTESTATION_REQUIRED = "TRUSTED_VERIFIER_ATTESTATION_REQUIRED"
+    UNTRUSTED_VERIFIER = "UNTRUSTED_VERIFIER"
+    UNTRUSTED_ATTESTATION = "UNTRUSTED_ATTESTATION"
+    ATTESTATION_MISMATCH = "ATTESTATION_MISMATCH"
 
 
 class MembershipError(ValueError):
@@ -193,7 +208,7 @@ class MembershipEvidence:
     effective_basis: EffectiveBasis
     available_at: datetime | None
     availability_basis: AvailabilityBasis
-    observed_at: datetime
+    retrieved_at: datetime
     completeness: Completeness = Completeness.UNKNOWN
     declared_count: int | None = None
     source_reference: str | None = None
@@ -225,10 +240,10 @@ class MembershipEvidence:
             raise MembershipError(MembershipReason.MALFORMED_SOURCE, "no symbols")
         if set(self.delisted_symbols) - set(self.symbols):
             raise MembershipError(MembershipReason.MALFORMED_SOURCE, "delisted symbols must be listed members")
-        if self.observed_at is None:
-            raise MembershipError(MembershipReason.INVALID_SOURCE_PROVENANCE, "observed_at (retrieval time)")
+        if self.retrieved_at is None:
+            raise MembershipError(MembershipReason.INVALID_SOURCE_PROVENANCE, "retrieved_at")
         try:
-            for name in ("observed_at", "valid_until"):
+            for name in ("retrieved_at", "valid_until"):
                 value = getattr(self, name)
                 put(name, None if value is None else utc(value))
             put("membership_as_of", effective_start(self.membership_as_of))
@@ -242,6 +257,111 @@ class MembershipEvidence:
             raise MembershipError(MembershipReason.MALFORMED_SOURCE, "declared_count")
         if not isinstance(self.provenance, dict):
             raise MembershipError(MembershipReason.MALFORMED_SOURCE, "provenance")
+
+
+@dataclass(frozen=True)
+class TrustedMembershipAttestation:
+    """Facts a trusted source-specific verifier derived from the source document, not from operator metadata.
+
+    membership_as_of / available_at are None when the verifier could not prove them.
+    """
+    verifier: str
+    verifier_version: str
+    source_type: str
+    universe_id: str
+    source: str
+    version: str
+    source_document_sha256: str
+    symbols: tuple
+    delisted_symbols: tuple
+    membership_as_of: datetime | None
+    available_at: datetime | None
+    complete: bool
+    basis: str
+
+
+@dataclass(frozen=True)
+class AttestedEvidence:
+    evidence: MembershipEvidence
+    attestation: TrustedMembershipAttestation
+
+
+class TrustedMembershipVerifier(Protocol):
+    """Source-specific verifier, e.g. an NSE Indices document parser with authenticated publication dates.
+
+    attest() must derive every returned field from ``document`` (and the
+    verifier's own authoritative lookups), never from the evidence claims, and
+    return None when it cannot independently establish them.
+    """
+    name: str
+    version: str
+
+    def attest(self, evidence: MembershipEvidence, document: bytes) -> dict | None: ...
+
+
+# Code-registered only. Intentionally empty: no source-specific verifier exists yet.
+TRUSTED_VERIFIERS = {}
+_ISSUED_ATTESTATIONS = set()
+
+
+def register_trusted_verifier(verifier):
+    TRUSTED_VERIFIERS[verifier.name] = verifier
+
+
+def unregister_trusted_verifier(name):
+    TRUSTED_VERIFIERS.pop(name, None)
+
+
+def attest(verifier_name, evidence, document):
+    """Run a registered verifier on the source document. Returns AttestedEvidence, or the bare evidence."""
+    verifier = TRUSTED_VERIFIERS.get(verifier_name)
+    if verifier is None:
+        raise MembershipError(MembershipReason.UNTRUSTED_VERIFIER, str(verifier_name))
+    if not isinstance(document, (bytes, bytearray)):
+        raise MembershipError(MembershipReason.INVALID_SOURCE_PROVENANCE, "document bytes required")
+    facts = verifier.attest(evidence, bytes(document))
+    if not facts:
+        return evidence
+    try:
+        optional = lambda key: None if facts.get(key) is None else utc(facts[key])
+        attestation = TrustedMembershipAttestation(
+            verifier.name, str(verifier.version), str(facts["source_type"]), str(facts["universe_id"]).strip().upper(),
+            str(facts["source"]), str(facts["version"]), sha256(bytes(document)).hexdigest(),
+            normalize_symbols(facts["symbols"]),
+            normalize_symbols(facts.get("delisted_symbols") or ()) if facts.get("delisted_symbols") else (),
+            optional("membership_as_of"), optional("available_at"), facts.get("complete") is True,
+            str(facts["basis"]))
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        if isinstance(error, MembershipError):
+            raise
+        raise MembershipError(MembershipReason.ATTESTATION_MISMATCH, "verifier returned malformed facts") from None
+    _ISSUED_ATTESTATIONS.add(attestation)
+    return AttestedEvidence(evidence, attestation)
+
+
+def _attestation_reasons(evidence, attestation):
+    if attestation is None:
+        return [MembershipReason.TRUSTED_VERIFIER_ATTESTATION_REQUIRED]
+    if attestation.verifier not in TRUSTED_VERIFIERS or attestation not in _ISSUED_ATTESTATIONS:
+        return [MembershipReason.UNTRUSTED_ATTESTATION]
+    reasons = []
+    claims = (evidence.universe_id, evidence.source, evidence.version, evidence.source_document_sha256,
+              evidence.symbols, evidence.delisted_symbols)
+    facts = (attestation.universe_id, attestation.source, attestation.version, attestation.source_document_sha256,
+             attestation.symbols, attestation.delisted_symbols)
+    if claims != facts:
+        reasons.append(MembershipReason.ATTESTATION_MISMATCH)
+    if attestation.membership_as_of is None:
+        reasons.append(MembershipReason.EFFECTIVE_DATE_UNVERIFIED)
+    elif attestation.membership_as_of != evidence.membership_as_of:
+        reasons.append(MembershipReason.ATTESTATION_MISMATCH)
+    if attestation.available_at is None:
+        reasons.append(MembershipReason.PUBLICATION_AVAILABILITY_UNVERIFIED)
+    elif attestation.available_at != evidence.available_at:
+        reasons.append(MembershipReason.ATTESTATION_MISMATCH)
+    if not attestation.complete:
+        reasons.append(MembershipReason.INCOMPLETE_CLAIMED_UNIVERSE)
+    return reasons
 
 
 @dataclass(frozen=True)
@@ -272,9 +392,9 @@ def _hard_checks(evidence, definition, now):
         if evidence.exchange != definition.exchange:
             raise MembershipError(MembershipReason.UNIVERSE_IDENTITY_MISMATCH, "exchange")
     if evidence.evidence_kind == EvidenceKind.CURRENT_SNAPSHOT:
-        if evidence.membership_as_of is not None and evidence.membership_as_of < evidence.observed_at:
+        if evidence.membership_as_of is not None and evidence.membership_as_of < evidence.retrieved_at:
             raise MembershipError(MembershipReason.CURRENT_SNAPSHOT_BACKDATED)
-        if evidence.available_at is not None and evidence.available_at < evidence.observed_at:
+        if evidence.available_at is not None and evidence.available_at < evidence.retrieved_at:
             raise MembershipError(MembershipReason.CURRENT_SNAPSHOT_BACKDATED)
     elif evidence.membership_as_of is None:
         raise MembershipError(MembershipReason.MISSING_EFFECTIVE_DATE)
@@ -282,7 +402,7 @@ def _hard_checks(evidence, definition, now):
             evidence.source_reference and evidence.source_document_sha256
             and re.fullmatch(r"[0-9a-f]{64}", evidence.source_document_sha256)):
         raise MembershipError(MembershipReason.INVALID_SOURCE_PROVENANCE, "source_reference/source_document_sha256")
-    if any(t is not None and t > now for t in (evidence.observed_at, evidence.available_at)):
+    if any(t is not None and t > now for t in (evidence.retrieved_at, evidence.available_at)):
         raise MembershipError(MembershipReason.FUTURE_DATED)
     if evidence.completeness == Completeness.COMPLETE:
         count = len(evidence.symbols)
@@ -309,7 +429,7 @@ def _soft_reasons(evidence, definition):
         reasons.append(MembershipReason.EFFECTIVE_DATE_UNVERIFIED)
     if evidence.availability_basis not in OFFICIAL_PUBLICATION_BASES or evidence.available_at is None:
         reasons.append(MembershipReason.PUBLICATION_AVAILABILITY_UNVERIFIED)
-    elif evidence.available_at > evidence.observed_at:
+    elif evidence.available_at > evidence.retrieved_at:
         reasons.append(MembershipReason.PUBLISHED_AFTER_RETRIEVAL)
     if evidence.completeness != Completeness.COMPLETE:
         reasons.append(MembershipReason.INCOMPLETE_CLAIMED_UNIVERSE)
@@ -330,15 +450,23 @@ def _provenance(evidence, definition, extra):
     return value
 
 
-def decide(evidence, *, now=None):
-    """Convert evidence into a HistoricalUniverseSnapshot. Hard failures raise MembershipError."""
+def decide(evidence, *, now=None, attestation=None):
+    """Convert evidence into a HistoricalUniverseSnapshot. Hard failures raise MembershipError.
+
+    Verification needs an attestation issued by a code-registered trusted verifier; claims alone never verify.
+    """
+    if isinstance(evidence, AttestedEvidence):
+        evidence, attestation = evidence.evidence, evidence.attestation
     now = utc(now) if now is not None else utc(datetime.now(ZoneInfo("UTC")))
     definition = universe_definition(evidence.universe_id, evidence.exchange)
     _hard_checks(evidence, definition, now)
-    reasons = tuple(_soft_reasons(evidence, definition))
+    reasons = _soft_reasons(evidence, definition)
+    if evidence.evidence_kind == EvidenceKind.HISTORICAL_SOURCE:
+        reasons += _attestation_reasons(evidence, attestation)
+    reasons = tuple(dict.fromkeys(reasons))
     try:
         if evidence.evidence_kind == EvidenceKind.CURRENT_SNAPSHOT:
-            observed = evidence.observed_at
+            observed = evidence.retrieved_at
             snapshot = HistoricalUniverseSnapshot(definition.universe_id, evidence.exchange, evidence.source,
                 evidence.version, evidence.symbols, observed, SurvivorshipStatus.NOT_SURVIVORSHIP_FREE, False,
                 VerificationStatus.CURRENT_ONLY_UNVERIFIED, observed_at=observed, available_at=observed,
@@ -351,7 +479,9 @@ def decide(evidence, *, now=None):
                 observed_at=evidence.available_at, available_at=evidence.available_at,
                 valid_until=evidence.valid_until, delisted_symbols=evidence.delisted_symbols,
                 provenance_json=_provenance(evidence, definition, {"verification_basis": VERIFICATION_BASIS,
-                    "observed_at_semantics": "PUBLIC_OBSERVATION_AT_ATTESTED_PUBLICATION"}))
+                    "verifier": attestation.verifier, "verifier_version": attestation.verifier_version,
+                    "verified_source_type": attestation.source_type, "verifier_basis": attestation.basis,
+                    "observed_at_semantics": "PUBLIC_OBSERVATION_AT_ATTESTED_PUBLICATION_NOT_RETRIEVAL_TIME"}))
         else:
             # Claimed dates are evidence only; with no clocks the record is never replay-eligible.
             snapshot = HistoricalUniverseSnapshot(definition.universe_id, evidence.exchange, evidence.source,

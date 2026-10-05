@@ -1,6 +1,7 @@
 """Historical universe / membership capture: provider contract, PIT clocks, survivorship, revisions, CLI, status."""
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -13,11 +14,12 @@ from app.backtesting.models import ReplayRequest, UniverseMode, utc
 from app.data.universe.models import UniverseInstrument, UniverseSnapshot
 from app.historical_data import ArchiveStore, RecordType, SurvivorshipStatus, VerificationStatus
 from app.historical_data.capture_lock import ALREADY_RUNNING, ArchiveLock, CaptureLockError
-from app.historical_data.membership import (AvailabilityBasis as A, Completeness, CurrentUniverseMembershipProvider,
-    EffectiveBasis as E, EvidenceKind as K, MembershipError, MembershipEvidence, MembershipReason as M,
-    SourceCategory as C, current_snapshot_evidence, decide, normalize_symbols, universe_definition)
+from app.historical_data.membership import (AvailabilityBasis as A, AttestedEvidence, Completeness,
+    CurrentUniverseMembershipProvider, EffectiveBasis as E, EvidenceKind as K, TrustedMembershipAttestation, MembershipError,
+    MembershipEvidence, MembershipReason as M, SourceCategory as C, attest, current_snapshot_evidence, decide,
+    normalize_symbols, register_trusted_verifier, universe_definition, unregister_trusted_verifier)
 from app.historical_data.membership_ingest import (EXIT_CORRUPT, EXIT_NOT_REPLAYABLE, EXIT_REJECTED, EXIT_VERIFIED,
-    build_evidence, ingest_evidence, ingest_from_provider, load_receipt, load_receipts, main as ingest_main)
+    build_evidence, parse_args, ingest_evidence, ingest_from_provider, load_receipt, load_receipts, main as ingest_main)
 from app.historical_data.membership_status import membership_status, main as status_main
 from app.historical_data.models import Reason
 from app.historical_data.store import ArchiveCorruptionError
@@ -29,6 +31,47 @@ NOW = datetime(2026, 10, 6, 6, 0, tzinfo=timezone.utc)
 SHA = "ab" * 32
 N50 = tuple(f"STK{i:02d}" for i in range(1, 51))
 NIFTY = "NSE_NIFTY_50"
+
+
+DOCS = {}
+
+
+class TrustedFixtureMembershipVerifier:
+    """Test-only trusted verifier: every fact comes from the document bytes, never from evidence claims."""
+    name = "TEST_FIXTURE_VERIFIER"
+    version = "fixture-1"
+
+    def attest(self, evidence, document):
+        data = json.loads(document)
+        stamp = lambda key: None if data.get(key) is None else datetime.fromisoformat(data[key])
+        return {"source_type": "TEST_FIXTURE_OFFICIAL_DOCUMENT", "universe_id": data["universe_id"],
+                "source": data["source"], "version": data["version"], "symbols": data["symbols"],
+                "delisted_symbols": data["delisted"], "membership_as_of": stamp("effective_at"),
+                "available_at": stamp("available_at"), "complete": data["complete"], "basis": "TEST_FIXTURE_DOCUMENT"}
+
+
+@pytest.fixture(autouse=True)
+def trusted_fixture_verifier():
+    register_trusted_verifier(TrustedFixtureMembershipVerifier())
+    yield
+    unregister_trusted_verifier(TrustedFixtureMembershipVerifier.name)
+
+
+def document_for(evidence, **overrides):
+    iso = lambda value: value.isoformat() if value else None
+    data = {"universe_id": evidence.universe_id, "source": evidence.source, "version": evidence.version,
+            "symbols": list(evidence.symbols), "delisted": list(evidence.delisted_symbols),
+            "effective_at": iso(evidence.membership_as_of), "available_at": iso(evidence.available_at),
+            "complete": evidence.completeness == Completeness.COMPLETE}
+    data.update(overrides)
+    return json.dumps(data, sort_keys=True).encode()
+
+
+def trusted(evidence):
+    document = DOCS.get(evidence.source_document_sha256)
+    if document is None or evidence.evidence_kind != K.HISTORICAL_SOURCE:
+        return evidence
+    return attest(TrustedFixtureMembershipVerifier.name, evidence, document)
 
 
 def members(*, drop=(), add=()):
@@ -44,18 +87,26 @@ def ev(symbols=N50, *, uid=NIFTY, version="2024-03", effective=date(2024, 3, 28)
     values = dict(source_reference="https://www.niftyindices.com/press-release/sample.pdf",
                   source_document_id="sample.pdf", source_document_sha256=SHA)
     values.update(changes)
-    return MembershipEvidence(uid, "NSE", "NSE_INDICES", category, kind, version, tuple(symbols), effective,
+    evidence = MembershipEvidence(uid, "NSE", "NSE_INDICES", category, kind, version, tuple(symbols), effective,
         effective_basis, published, basis, retrieved, completeness=completeness,
         declared_count=len(set(symbols)) if declared == "auto" else declared, **values)
+    if "source_document_sha256" in changes:
+        return evidence
+    document = document_for(evidence)
+    digest = hashlib.sha256(document).hexdigest()
+    DOCS[digest] = document
+    return replace(evidence, source_document_sha256=digest)
 
 
 def at(text):
     return utc(datetime.fromisoformat(text))
 
 
-def ingest(root, *items, **options):
+def ingest(root, *items, trusted_path=True, **options):
+    """Default: historical evidence goes through the trusted fixture verifier, as a real NSE adapter would."""
     options.setdefault("now", NOW)
-    return ingest_evidence(root, list(items), **options)
+    items = [trusted(i) if trusted_path and isinstance(i, MembershipEvidence) else i for i in items]
+    return ingest_evidence(root, items, **options)
 
 
 def outcomes(receipt):
@@ -112,7 +163,7 @@ def test_current_universe_remains_current_only_unverified(root):
 
 def test_current_instrument_master_not_backdated():
     evidence = current_snapshot_evidence("NSE_LISTED_EQUITY", current_universe())
-    assert decide(evidence, now=NOW).snapshot.membership_as_of == evidence.observed_at
+    assert decide(evidence, now=NOW).snapshot.membership_as_of == evidence.retrieved_at
     backdated = replace(evidence, membership_as_of=datetime(2020, 1, 1, tzinfo=timezone.utc))
     with pytest.raises(MembershipError) as error:
         decide(backdated, now=NOW)
@@ -146,7 +197,7 @@ def test_historical_verified_snapshot_ingests(root):
     assert record.includes_delisted and record.symbols == N50
     assert record.observed_at == record.available_at == at("2024-02-23T18:00:00+05:30")
     assert record.membership_as_of == at("2024-03-28T00:00:00+05:30")
-    assert record.provenance["source_document_sha256"] == SHA
+    assert record.provenance["source_document_sha256"] in DOCS and record.provenance["verifier"] == TrustedFixtureMembershipVerifier.name
     # Our retrieval time is receipt evidence only; it never becomes availability.
     assert receipt["results"][0]["retrieved_at"] == (NOW - timedelta(hours=1)).isoformat()
 
@@ -279,7 +330,8 @@ def test_archive_capture_timestamp_is_not_publication_proof():
     decision = decide(ev(basis=A.ARCHIVE_CAPTURE_TIMESTAMP, category=C.ARCHIVED_OFFICIAL_FILE_CAPTURE,
                          effective_basis=E.IN_EFFECT_AT_OBSERVATION), now=NOW)
     assert not decision.verified and set(decision.reasons) == {
-        M.SOURCE_NOT_OFFICIAL_HISTORICAL, M.EFFECTIVE_DATE_UNVERIFIED, M.PUBLICATION_AVAILABILITY_UNVERIFIED}
+        M.SOURCE_NOT_OFFICIAL_HISTORICAL, M.EFFECTIVE_DATE_UNVERIFIED, M.PUBLICATION_AVAILABILITY_UNVERIFIED,
+        M.TRUSTED_VERIFIER_ATTESTATION_REQUIRED}
 
 
 def test_publication_after_retrieval_not_verified():
@@ -460,16 +512,201 @@ CLI = ["--universe-id", NIFTY, "--source", "NSE_INDICES", "--source-category", "
        "--complete"]
 
 
-def test_cli_ingests_nse_format_csv(root, tmp_path, capsys):
+def test_fabricated_csv_with_all_official_flags_cannot_verify(root, tmp_path, capsys):
     source = write_csv(tmp_path / "ind_nifty50list.csv", N50)
-    assert ingest_main(["--archive-root", str(root), "--source-file", str(source), *CLI]) == EXIT_VERIFIED
+    assert ingest_main(["--archive-root", str(root), "--source-file", str(source), *CLI]) == EXIT_REJECTED
     receipt = json.loads(capsys.readouterr().out)
-    assert receipt["counts"] == {"ARCHIVED_VERIFIED": 1} and receipt["source_file"] == "ind_nifty50list.csv"
+    assert receipt["counts"] == {"REJECTED": 1}
+    assert receipt["results"][0]["reasons"] == [M.TRUSTED_VERIFIER_ATTESTATION_REQUIRED]
+    assert record_lines(root) == b""
+    assert ingest_main(["--archive-root", str(root), "--source-file", str(source), *CLI, "--dry-run"]) == EXIT_NOT_REPLAYABLE
+    assert json.loads(capsys.readouterr().out)["verified"] is False
+
+
+def test_record_unverified_preserves_fabricated_claims_as_unverified(root, tmp_path, capsys):
+    source = write_csv(tmp_path / "ind_nifty50list.csv", N50)
+    args = ["--archive-root", str(root), "--source-file", str(source), *CLI, "--record-unverified"]
+    assert ingest_main(args) == EXIT_NOT_REPLAYABLE
+    assert json.loads(capsys.readouterr().out)["counts"] == {"ARCHIVED_UNVERIFIED": 1}
     [record] = UniverseArchive(ArchiveStore(root)).snapshots(NIFTY)
-    import hashlib
+    assert record.verification_status == VerificationStatus.UNVERIFIED and record.available_at is None
+    assert record.survivorship_status == SurvivorshipStatus.NOT_SURVIVORSHIP_FREE
     assert record.provenance["source_document_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
-    assert ingest_main(["--archive-root", str(root), "--source-file", str(source), *CLI]) == EXIT_VERIFIED
-    assert json.loads(capsys.readouterr().out)["counts"] == {"DUPLICATE_VERIFIED": 1}
+    assert record.provenance["unverified_reasons"] == [M.TRUSTED_VERIFIER_ATTESTATION_REQUIRED]
+    assert UniverseArchive(ArchiveStore(root)).membership_snapshots(NIFTY, until=NOW) == ()
+    assert ingest_main(args) == EXIT_NOT_REPLAYABLE
+    assert json.loads(capsys.readouterr().out)["counts"] == {"DUPLICATE_UNVERIFIED": 1}
+
+
+@pytest.mark.parametrize("override", [
+    ["--source-reference", "https://www.nseindia.com/content/indices/ind_nifty50list.csv"],
+    ["--source-reference", "https://archives.nseindia.com/content/indices/ind_nifty50list.csv"],
+    ["--source-reference", "https://www.niftyindices.com/Press_Release/ind_prs23082024.pdf"],
+    ["--source", "NSE"], ["--source", "TEST_FIXTURE_VERIFIER"],
+    ["--source-document-id", "ind_prs23082024.pdf"],
+    ["--version", "2024-09", "--effective-date", "2024-09-30"],
+])
+@pytest.mark.parametrize("clock", [["--published-at", "2024-02-23T18:00:00+05:30"],
+                                   ["--publication-date", "2024-02-23"]])
+def test_reference_domain_and_date_strings_cannot_bypass_verifier(root, tmp_path, capsys, override, clock):
+    source = write_csv(tmp_path / "n.csv", N50)
+    base = [a for a in CLI if a not in ("--published-at", "2024-02-23T18:00:00+05:30")]
+    args = base + clock
+    for flag, value in zip(override[::2], override[1::2]):
+        i = args.index(flag) if flag in args else None
+        if i is None:
+            args += [flag, value]
+        else:
+            args[i + 1] = value
+    assert ingest_main(["--archive-root", str(root), "--source-file", str(source), *args]) == EXIT_REJECTED
+    assert json.loads(capsys.readouterr().out)["results"][0]["reasons"][-1] == M.TRUSTED_VERIFIER_ATTESTATION_REQUIRED
+    assert record_lines(root) == b""
+
+
+def test_json_metadata_cannot_carry_verifier_or_attestation(root, tmp_path, capsys):
+    for key in ("verifier", "attestation", "verification_status"):
+        source = tmp_path / f"{key}.json"
+        source.write_text(json.dumps({"schema": "historical-membership-source-v1", key: "TEST_FIXTURE_VERIFIER",
+                                      "symbols": list(N50)}), encoding="utf-8")
+        assert ingest_main(["--archive-root", str(root), "--source-file", str(source), *CLI]) == EXIT_REJECTED
+        assert json.loads(capsys.readouterr().out)["reason"] == M.MALFORMED_SOURCE
+    assert not root.exists()
+
+
+def test_only_trusted_verifier_attestation_produces_verified(root):
+    evidence = ev()
+    assert outcomes(ingest(root, evidence, trusted_path=False)[0]) == [
+        ("REJECTED", M.TRUSTED_VERIFIER_ATTESTATION_REQUIRED)]
+    assert record_lines(root) == b""
+    attested = trusted(evidence)
+    assert isinstance(attested, AttestedEvidence) and attested.attestation.verifier == TrustedFixtureMembershipVerifier.name
+    receipt, code = ingest(root, attested, trusted_path=False)
+    assert code == EXIT_VERIFIED and outcomes(receipt) == [("ARCHIVED_VERIFIED", None)]
+    [record] = UniverseArchive(ArchiveStore(root)).snapshots(NIFTY)
+    assert record.provenance["verifier"] == TrustedFixtureMembershipVerifier.name
+
+
+def test_forged_or_unregistered_attestation_rejected(root):
+    evidence = ev()
+    forged = TrustedMembershipAttestation(TrustedFixtureMembershipVerifier.name, "fixture-1", "FORGED", NIFTY,
+        evidence.source, evidence.version, evidence.source_document_sha256, evidence.symbols, (),
+        evidence.membership_as_of, evidence.available_at, True, "FORGED")
+    decision = decide(evidence, now=NOW, attestation=forged)
+    assert not decision.verified and decision.reasons == (M.UNTRUSTED_ATTESTATION,)
+    with pytest.raises(MembershipError) as error:
+        attest("NSE_INDICES_OFFICIAL", evidence, DOCS[evidence.source_document_sha256])
+    assert error.value.reason == M.UNTRUSTED_VERIFIER
+    attested = trusted(evidence)
+    unregister_trusted_verifier(TrustedFixtureMembershipVerifier.name)
+    assert decide(attested, now=NOW).reasons == (M.UNTRUSTED_ATTESTATION,)
+
+
+def test_verifier_facts_must_match_every_claim():
+    genuine = ev()
+    document = DOCS[genuine.source_document_sha256]
+    for claim in (replace(genuine, symbols=NEW), replace(genuine, available_at=at("2024-02-01T00:00:00+05:30")),
+                  replace(genuine, membership_as_of=at("2024-01-01T00:00:00+05:30")),
+                  replace(genuine, version="other"), replace(genuine, completeness=Completeness.COMPLETE,
+                                                             delisted_symbols=("STK01",))):
+        decision = decide(attest(TrustedFixtureMembershipVerifier.name, claim, document), now=NOW)
+        assert not decision.verified and M.ATTESTATION_MISMATCH in decision.reasons
+    other = replace(genuine, source_document_sha256="cd" * 32)
+    assert M.ATTESTATION_MISMATCH in decide(attest(TrustedFixtureMembershipVerifier.name, other, document), now=NOW).reasons
+
+
+def attested_variant(evidence, **document_overrides):
+    document = document_for(evidence, **document_overrides)
+    claim = replace(evidence, source_document_sha256=hashlib.sha256(document).hexdigest())
+    return attest(TrustedFixtureMembershipVerifier.name, claim, document)
+
+
+@pytest.mark.parametrize("override,reason", [
+    (dict(available_at=None), M.PUBLICATION_AVAILABILITY_UNVERIFIED),
+    (dict(effective_at=None), M.EFFECTIVE_DATE_UNVERIFIED),
+    (dict(complete=False), M.INCOMPLETE_CLAIMED_UNIVERSE),
+])
+def test_trusted_verifier_without_proof_does_not_verify(root, override, reason):
+    item = attested_variant(ev(), **override)
+    decision = decide(item, now=NOW)
+    assert not decision.verified and decision.reasons == (reason,)
+    receipt, code = ingest(root, item, trusted_path=False)
+    assert code == EXIT_REJECTED and outcomes(receipt) == [("REJECTED", reason)] and record_lines(root) == b""
+
+
+def test_trusted_attestation_hash_or_source_mismatch_rejected(root):
+    genuine = ev()
+    document = DOCS[genuine.source_document_sha256]
+    for claim in (replace(genuine, source_document_sha256="cd" * 32), replace(genuine, source="SOMEONE_ELSE")):
+        receipt, code = ingest(root, attest(TrustedFixtureMembershipVerifier.name, claim, document), trusted_path=False)
+        assert code == EXIT_REJECTED and outcomes(receipt) == [("REJECTED", M.ATTESTATION_MISMATCH)]
+    assert record_lines(root) == b""
+
+
+BASE = ["--universe-id", NIFTY, "--source", "LOCAL_FILE", "--version", "fake-1", "--source-category",
+        "USER_SUPPLIED_UNOFFICIAL", "--source-reference", "local"]
+
+
+@pytest.mark.parametrize("claims", [
+    ["--source-category", "OFFICIAL_INDEX_CONSTITUENT_FILE", "--effective-date", "2024-03-28"],
+    ["--source-reference", "https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv",
+     "--effective-date", "2024-03-28"],
+    ["--effective-date", "2024-03-28"],
+    ["--effective-date", "2024-03-28", "--publication-date", "2024-02-23"],
+    ["--effective-date", "2024-03-28", "--complete", "--declared-count", "50"],
+    ["--source-category", "OFFICIAL_INDEX_CONSTITUENT_FILE", "--source", "NSE_INDICES",
+     "--source-reference", "https://www.nseindia.com/notice.pdf", "--effective-at", "2024-03-28T00:00:00+05:30",
+     "--published-at", "2024-02-23T18:00:00+05:30", "--complete", "--declared-count", "50"],
+    ["--source-category", "OFFICIAL_INDEX_CONSTITUENT_FILE"],
+])
+def test_fabricated_csv_claims_never_verify(root, tmp_path, capsys, claims):
+    source = write_csv(tmp_path / "fake.csv", N50)
+    args = list(BASE)
+    pairs, i = [], 0
+    while i < len(claims):
+        if claims[i] == "--complete":
+            args.append("--complete")
+            i += 1
+            continue
+        pairs.append((claims[i], claims[i + 1]))
+        i += 2
+    for flag, value in pairs:
+        if flag in args:
+            args[args.index(flag) + 1] = value
+        else:
+            args += [flag, value]
+    for extra in ([], ["--record-unverified"]):
+        code = ingest_main(["--archive-root", str(root), "--source-file", str(source), *args, *extra])
+        assert code in (EXIT_REJECTED, EXIT_NOT_REPLAYABLE) and "_VERIFIED\"" not in capsys.readouterr().out
+    assert not [s for s in UniverseArchive(ArchiveStore(root)).snapshots(NIFTY) if s.is_verified]
+    with pytest.raises(ArchiveError):
+        symbols_at(root, "2024-05-01T00:00:00+05:30")
+
+
+def test_generic_cli_has_no_trust_bypass_option(capsys):
+    with pytest.raises(SystemExit):
+        parse_args(["--help"])
+    text = capsys.readouterr().out.lower()
+    for word in ("--trust", "--force", "--verified", "--official-confirmed", "--attest", "--verifier"):
+        assert word not in text
+    for flag in ("--trusted", "--force-verified", "--verified", "--official-confirmed", "--verifier"):
+        with pytest.raises(SystemExit) as raised:
+            parse_args(["--source-file", "x.csv", flag])
+        assert raised.value.code == 2
+
+
+def test_no_trusted_verifier_registered_in_production():
+    out = subprocess.check_output([sys.executable, "-c", "from app.historical_data.membership import TRUSTED_VERIFIERS;"
+                                   "print(len(TRUSTED_VERIFIERS))"], cwd=ROOT, text=True)
+    assert out.strip() == "0"
+
+
+def test_stored_observed_at_is_public_observation_not_retrieval(root):
+    receipt, _ = ingest(root, ev())
+    [record] = UniverseArchive(ArchiveStore(root)).snapshots(NIFTY)
+    retrieved = NOW - timedelta(hours=1)
+    assert record.observed_at == record.available_at != retrieved
+    assert record.provenance["observed_at_semantics"] == "PUBLIC_OBSERVATION_AT_ATTESTED_PUBLICATION_NOT_RETRIEVAL_TIME"
+    assert receipt["results"][0]["retrieved_at"] == retrieved.isoformat()
 
 
 def test_cli_json_source_and_dry_run(root, tmp_path, capsys):
@@ -478,8 +715,10 @@ def test_cli_json_source_and_dry_run(root, tmp_path, capsys):
         "source": "NSE_INDICES", "source_category": "OFFICIAL_INDEX_CONSTITUENT_FILE", "version": "2024-03",
         "source_reference": "https://x/notice.pdf", "effective_date": "2024-03-28", "publication_date": "2024-02-23",
         "declared_count": 50, "completeness": "COMPLETE", "symbols": list(N50)}), encoding="utf-8")
-    assert ingest_main(["--archive-root", str(root), "--source-file", str(source), "--dry-run"]) == EXIT_VERIFIED
-    assert json.loads(capsys.readouterr().out)["verified"] is True and not root.exists()
+    assert ingest_main(["--archive-root", str(root), "--source-file", str(source), "--dry-run"]) == EXIT_NOT_REPLAYABLE
+    out = json.loads(capsys.readouterr().out)
+    assert out["verified"] is False and out["reasons"] == [M.TRUSTED_VERIFIER_ATTESTATION_REQUIRED]
+    assert not root.exists()
     assert ingest_main(["--archive-root", str(root), "--source-file", str(source), "--version", "other"]) == EXIT_REJECTED
     assert "differs" in json.loads(capsys.readouterr().out)["detail"] and not root.exists()
 
@@ -546,11 +785,12 @@ def test_concurrent_ingest_blocked_by_archive_lock(root, tmp_path, capsys):
 def test_cli_module_entrypoint(root, tmp_path):
     source = write_csv(tmp_path / "n.csv", N50)
     done = subprocess.run([sys.executable, "-m", "app.historical_data.membership_ingest", "--archive-root", str(root),
-                           "--source-file", str(source), *CLI], cwd=ROOT, capture_output=True, text=True)
-    assert done.returncode == EXIT_VERIFIED, done.stderr
+                           "--source-file", str(source), *CLI, "--record-unverified"], cwd=ROOT, capture_output=True,
+                          text=True)
+    assert done.returncode == EXIT_NOT_REPLAYABLE, done.stderr
     done = subprocess.run([sys.executable, "-m", "app.historical_data.membership_status", "--archive-root", str(root),
                            "--format", "text"], cwd=ROOT, capture_output=True, text=True)
-    assert done.returncode == 0 and "SURVIVORSHIP_FREE_VERIFIED_WITHIN_COVERAGE" in done.stdout
+    assert done.returncode == 1 and "NO_HISTORY" in done.stdout and "survivorship UNAVAILABLE" in done.stdout
 
 
 # ---- 33-38: production policy and capture untouched -----------------------------------------------------------

@@ -5,6 +5,14 @@
         --source-reference https://... --version 2024-03 --effective-date 2024-03-28 \
         --publication-date 2024-02-23 --declared-count 50 --complete
 
+File metadata and command-line flags are evidence claims only: this generic
+path never runs a trusted verifier, so it can never create a
+VERIFIED_POINT_IN_TIME record. Such evidence is rejected by default
+(TRUSTED_VERIFIER_ATTESTATION_REQUIRED) or, with --record-unverified, stored as
+UNVERIFIED (never replay-eligible). Verified ingestion is only possible through
+ingest_evidence()/ingest_from_provider() with AttestedEvidence issued by a
+code-registered trusted verifier; none exists yet.
+
 Everything is validated before the archive lock is taken; nothing existing is
 ever modified. Each locked run writes an immutable, checksummed receipt that
 also records our own retrieval time (which is never used as availability).
@@ -22,7 +30,7 @@ import uuid
 
 from app.backtesting.models import canonical, digest, utc
 from .capture_lock import ALREADY_RUNNING, ArchiveLock, CaptureLockError
-from .membership import (MEMBERSHIP_SOURCE_SCHEMA, AvailabilityBasis, Completeness, EffectiveBasis, EvidenceKind,
+from .membership import (MEMBERSHIP_SOURCE_SCHEMA, AttestedEvidence, AvailabilityBasis, Completeness, EffectiveBasis, EvidenceKind,
                          MembershipError, MembershipEvidence, MembershipReason, SourceCategory, decide, plan_revisions)
 from .models import Reason
 from .store import ArchiveCorruptionError, ArchiveStore, atomic_write
@@ -188,7 +196,7 @@ def _result(evidence, outcome, reason, *, snapshot=None, reasons=(), changes=Non
     value = {"outcome": outcome, "reason": reason, "reasons": list(reasons)}
     if evidence is not None:
         value.update(universe_id=evidence.universe_id, source=evidence.source, version=evidence.version,
-                     symbol_count=len(evidence.symbols), retrieved_at=evidence.observed_at.isoformat(),
+                     symbol_count=len(evidence.symbols), retrieved_at=evidence.retrieved_at.isoformat(),
                      source_document_sha256=evidence.source_document_sha256)
     if snapshot is not None:
         value.update(verification_status=snapshot.verification_status.value,
@@ -252,9 +260,10 @@ def ingest_evidence(root, evidence_items, *, now=None, allow_unverified=False, s
     receipt = {"schema": RECEIPT_SCHEMA, "run_id": run_id or uuid.uuid4().hex[:16], "started_at": now.isoformat(),
                "source_file": Path(source_file).name if source_file else None, "allow_unverified": allow_unverified}
     results, decisions = list(pre_rejected), []
-    for evidence in evidence_items:
+    for item in evidence_items:
+        evidence = item.evidence if isinstance(item, AttestedEvidence) else item
         try:
-            decision = decide(evidence, now=now)
+            decision = decide(item, now=now)
         except MembershipError as error:
             results.append(_result(evidence, "REJECTED", error.reason, reasons=[error.detail] if error.detail else ()))
             continue
