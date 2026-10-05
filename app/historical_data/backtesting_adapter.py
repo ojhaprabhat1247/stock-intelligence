@@ -68,9 +68,14 @@ def archive_status(store, symbols, at, *, universe_id=None, reporting_basis=None
         dates = [v.event_date() for v in versions]
         actions = [e for e in ledger.events(symbol) if e.action_type in SHARE_COUNT_ACTIONS
                    and dates and dates[0] < e.ex_date <= dates[-1]]
-        channels["corporate_actions"] = ("NONE_RECORDED_IN_BAR_RANGE" if not actions
-            else "VERIFIED_RECONCILIATION" if all(e.eligible_at(at) and e.reconciliation_status == "VERIFIED_RECONCILIATION"
-                                                  for e in actions) else Reason.RECONCILIATION_UNVERIFIED)
+        if not actions:
+            channels["corporate_actions"] = "NONE_RECORDED_IN_BAR_RANGE"
+        else:
+            try:
+                ledger.adjustment_factor(symbol, at, after=dates[0], through=dates[-1])
+                channels["corporate_actions"] = "VERIFIED_RECONCILIATION"
+            except ArchiveError as error:
+                channels["corporate_actions"] = str(error)
         try:
             sectors.classification_as_of(symbol, at)
             channels["sector"] = "VERIFIED_POINT_IN_TIME"
