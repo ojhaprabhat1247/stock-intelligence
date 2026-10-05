@@ -132,13 +132,27 @@ def run_backtest(request, features, outcomes, *, output_root, labels_as_of, poli
     return BacktestRun(request.run_id, str(storage.directory), len(snapshots), len(labels), len(failures), metrics)
 
 
+def load_feature_bundle(bundle):
+    """FeatureArchive from a --features JSON bundle; tagged bar archive kinds are restored."""
+    from .archives import FeatureArchive
+    from .storage import bar_archive_from_payload
+    from app.fundamentals.models import FundamentalHistory, FinancialPeriod
+    histories = []
+    for h in bundle.get("fundamentals", ()):
+        h = dict(h)
+        for name in ("annual", "quarterly"):
+            h[name] = tuple(FinancialPeriod(**p) for p in h.get(name, ()))
+        histories.append(FundamentalHistory(**h))
+    return FeatureArchive(tuple(bar_archive_from_payload(b) for b in bundle["bars"]),
+        fundamentals=histories, sectors=bundle.get("sectors", ()))
+
+
 def main():
     """Offline JSON configuration entry point. No provider or service creation."""
     import argparse
-    from .archives import BarArchive, FeatureArchive
     from .labels import OutcomeStore
     from .models import ReplayRequest, MembershipSnapshot
-    from app.fundamentals.models import FundamentalHistory, FinancialPeriod
+    from .storage import bar_archive_from_payload
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--request", required=True, type=Path)
     parser.add_argument("--features", required=True, type=Path, help="JSON bundle of BarArchive objects and optional archived fundamentals/sectors")
@@ -150,15 +164,8 @@ def main():
     raw = json.loads(args.request.read_text(encoding="utf-8"))
     raw["membership"] = tuple(MembershipSnapshot(**m) for m in raw.get("membership", ()))
     request = ReplayRequest(**raw)
-    bundle = json.loads(args.features.read_text(encoding="utf-8"))
-    histories = []
-    for h in bundle.get("fundamentals", ()):
-        for name in ("annual", "quarterly"):
-            h[name] = tuple(FinancialPeriod(**p) for p in h.get(name, ()))
-        histories.append(FundamentalHistory(**h))
-    features = FeatureArchive(tuple(BarArchive(**b) for b in bundle["bars"]),
-        fundamentals=histories, sectors=bundle.get("sectors", ()))
-    outcomes = OutcomeStore(tuple(BarArchive(**b) for b in json.loads(args.outcomes.read_text(encoding="utf-8"))["bars"])) if args.outcomes else None
+    features = load_feature_bundle(json.loads(args.features.read_text(encoding="utf-8")))
+    outcomes = OutcomeStore(tuple(bar_archive_from_payload(b) for b in json.loads(args.outcomes.read_text(encoding="utf-8"))["bars"])) if args.outcomes else None
     run = run_backtest(request, features, outcomes, output_root=args.output_root,
         labels_as_of=utc(args.labels_as_of), resume=args.resume)
     print(canonical({"run_id": run.run_id, "directory": run.directory, "snapshots": run.snapshot_count,

@@ -1,11 +1,13 @@
 """Persistent bar vintages behind the existing BarArchive replay contract."""
 from dataclasses import dataclass, replace
 import json
+from typing import ClassVar
 
 import pandas as pd
 
 from app.backtesting.archives import ArchiveError, BarArchive, read_frame
 from app.backtesting.models import canonical, digest, utc
+from app.backtesting.storage import bar_archive_payload
 from app.technical_v2.bars import eligible_bars, timestamp
 from .ingestion import ingest
 from .models import HistoricalBarVersion, Reason, RecordType, VerificationStatus
@@ -40,7 +42,14 @@ class VintagedBarArchive(BarArchive):
     <= T, then applies the unchanged Technical V2 strict-replay rules. version
     names the vintage stream only, so later vintages cannot alter an earlier
     replay's provenance; prepare_context's eligible_hash identifies content.
+    Persisted payloads carry archive_kind=VINTAGED, which RunStorage and the
+    runner CLI use to rebuild this class instead of a plain BarArchive.
     """
+    ARCHIVE_KIND: ClassVar[str] = "VINTAGED"
+
+    @property
+    def content_hash(self):
+        return digest(bar_archive_payload(self))
 
     def as_of(self, contract):
         if self.revision_status != "VERIFIED_ARCHIVED_VERSIONS":

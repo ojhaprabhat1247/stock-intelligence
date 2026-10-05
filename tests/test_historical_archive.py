@@ -1,29 +1,34 @@
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError, asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import gzip
 import json
 import subprocess
+import sys
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from app.backtesting.archives import ArchiveError, FeatureArchive, prepare_context, universe_at
-from app.backtesting.models import ReplayRequest, UniverseMode
+from app.backtesting import runner
+from app.backtesting.archives import ArchiveError, BarArchive, FeatureArchive, prepare_context, universe_at
+from app.backtesting.models import ReplayRequest, UniverseMode, canonical, digest
+from app.backtesting.storage import RunStorage, bar_archive_from_payload, bar_archive_payload, load_bar_archive
 from app.backtesting.replay import replay
-from app.backtesting.runner import run_backtest
+from app.backtesting.runner import load_feature_bundle, run_backtest
 from app.data.universe.models import UniverseInstrument, UniverseSnapshot
 from app.data.universe.sectors import SectorClassification
 from app.fundamentals.models import FundamentalAnalysis, FundamentalHistory
 from app.historical_data import (ArchiveCorruptionError, ArchiveStore, CorporateActionEvent, HistoricalBarVersion,
     HistoricalFundamentalRevision, HistoricalSectorSnapshot, HistoricalUniverseSnapshot, Reason, RecordType,
     SurvivorshipStatus, VerificationStatus)
-from app.historical_data.backtesting_adapter import archive_status, build_feature_archive, membership_snapshots
+from app.historical_data.backtesting_adapter import archive_status, build_feature_archive, feature_bundle, membership_snapshots
 from app.historical_data.corporate_actions import CorporateActionLedger
 from app.historical_data.fundamental_archive import FundamentalArchive
-from app.historical_data.market_archive import MarketArchive, bars_from_current_download
+from app.historical_data.market_archive import MarketArchive, VintagedBarArchive, bars_from_current_download
 from app.historical_data.sector_archive import SectorArchive, snapshot_from_current_classification
 from app.historical_data.universe_archive import UniverseArchive, snapshot_from_current_universe
+from app.technical_v2.bars import BarContract
 
 VERIFIED = VerificationStatus.VERIFIED_POINT_IN_TIME
 CURRENT = VerificationStatus.CURRENT_ONLY_UNVERIFIED
@@ -534,9 +539,10 @@ def test_unverified_market_archive_fails_closed_in_replay(store):
 
 # ---- production policies untouched --------------------------------------------------------------------------
 
-def unchanged(*paths):
+def unchanged(*paths, exclude=()):
     root = Path(__file__).resolve().parents[1]
     names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", BASELINE, *paths], cwd=root).decode().splitlines()
+    names = [n for n in names if n not in exclude]
     assert names
     for name in names:
         old = subprocess.check_output(["git", "show", f"{BASELINE}:{name}"], cwd=root)
@@ -564,7 +570,9 @@ def test_valuation_policy_unchanged():
 
 
 def test_replay_engine_and_existing_backtesting_unchanged():
-    unchanged("app/backtesting", "app/fundamentals", "app/data")
+    # storage.py/runner.py only gained tagged bar-archive (de)serialization; see the persistence tests below.
+    unchanged("app/backtesting", "app/fundamentals", "app/data",
+              exclude=("app/backtesting/storage.py", "app/backtesting/runner.py"))
 
 
 def test_replay_uses_latest_eligible_bar_vintage(tmp_path):
@@ -577,3 +585,129 @@ def test_replay_uses_latest_eligible_bar_vintage(tmp_path):
     rows = json.loads(context_for(store).stock_json)
     assert len(rows) == 66 and rows[30]["Close"] == corrected.close
     assert datetime.fromisoformat(rows[30]["available_at"]) == known
+
+
+# ---- persisted multi-vintage archives ----------------------------------------------------------------------
+
+def vintaged_store(root):
+    """TEST candle 30 gains a correction known before T(65) and another known only after T(65)."""
+    store = populated(root)
+    original = archive_bars("TEST")[30]
+    early = original.available_at + timedelta(days=2)
+    late = evaluation_time() + timedelta(days=3)
+    MarketArchive(store).ingest([
+        replace(original, close=original.close + .5, high=original.high + .5, version="vendor-v2",
+                observed_at=early, available_at=early),
+        replace(original, close=original.close + .7, high=original.high + .7, version="vendor-v3",
+                observed_at=late, available_at=late)], source=SOURCE, now=NOW)
+    return store
+
+
+def run_storage(tmp_path):
+    storage = RunStorage(tmp_path, "fixture")
+    storage.directory.mkdir(parents=True)
+    return storage
+
+
+def contract(at):
+    return BarContract("1d", at, "SESSION_DATE", "STRICT_REPLAY", "NSE")
+
+
+def test_persisted_multi_vintage_archive_reloads_with_same_latest_eligible_vintage(tmp_path):
+    item = MarketArchive(vintaged_store(tmp_path / "a")).to_bar_archive("TEST")
+    storage = run_storage(tmp_path)
+    path = storage.cache_archive(item)
+    restored = load_bar_archive(path)
+    assert type(restored) is VintagedBarArchive and restored == item
+    assert path.name == restored.content_hash + ".json.gz" and storage.cache_archive(item) == path
+    original = archive_bars("TEST")[30].close
+    for index, expected in ((65, original + .5), (80, original + .7)):
+        frame = restored.as_of(contract(evaluation_time(index)))
+        pd.testing.assert_frame_equal(frame, item.as_of(contract(evaluation_time(index))))
+        assert frame.iloc[30]["Close"] == expected
+
+
+def test_reloaded_archive_keeps_earlier_replay_unchanged_by_later_vintage(tmp_path):
+    store = populated(tmp_path / "a")
+    original = archive_bars("TEST")[30]
+    early = original.available_at + timedelta(days=2)
+    MarketArchive(store).ingest([replace(original, close=original.close + .5, high=original.high + .5,
+        version="vendor-v2", observed_at=early, available_at=early)], source=SOURCE, now=NOW)
+    expected = replay(context_for(store)).snapshot
+    late = evaluation_time() + timedelta(days=3)
+    MarketArchive(store).ingest([replace(original, close=original.close + .7, high=original.high + .7,
+        version="vendor-v3", observed_at=late, available_at=late)], source=SOURCE, now=NOW)
+    reloaded = load_feature_bundle(json.loads(canonical(feature_bundle(store, ["TEST"]))))
+    assert type(reloaded.bars("TEST")) is VintagedBarArchive
+    req = request()
+    assert replay(prepare_context(req, "TEST", req.evaluation_times[0], reloaded)).snapshot == expected
+    cached = load_bar_archive(run_storage(tmp_path).cache_archive(reloaded.bars("TEST")))
+    pd.testing.assert_frame_equal(cached.as_of(contract(evaluation_time())),
+                                  reloaded.bars("TEST").as_of(contract(evaluation_time())))
+
+
+def test_legacy_plain_bar_archive_payloads_load_unchanged(tmp_path):
+    index, close = frame_bars()
+    frame = pd.DataFrame({"Open": close, "High": close + 1, "Low": close - 1, "Close": close, "Volume": 1.}, index=index)
+    item = BarArchive.from_frame("TEST", frame, source=SOURCE, version="legacy")
+    legacy = asdict(item)
+    assert bar_archive_payload(item) == legacy and item.content_hash == digest(legacy)
+    assert type(bar_archive_from_payload(legacy)) is BarArchive and bar_archive_from_payload(legacy) == item
+    path = run_storage(tmp_path).cache_archive(item)
+    assert json.loads(gzip.decompress(path.read_bytes())) == legacy and path.name == digest(legacy) + ".json.gz"
+    assert type(load_bar_archive(path)) is BarArchive and load_bar_archive(path) == item
+    assert type(load_feature_bundle({"bars": [legacy]}).bars("TEST")) is BarArchive
+
+
+@pytest.mark.parametrize("tamper", ["strip_kind", "rows", "unknown_kind"])
+def test_persisted_bar_archive_corruption_fails_closed(tmp_path, tamper):
+    item = MarketArchive(vintaged_store(tmp_path / "a")).to_bar_archive("TEST")
+    storage = run_storage(tmp_path)
+    path = storage.cache_archive(item)
+    raw = json.loads(gzip.decompress(path.read_bytes()))
+    if tamper == "strip_kind":
+        raw.pop("archive_kind")
+    elif tamper == "rows":
+        rows = json.loads(raw["rows_json"])
+        rows[30]["Close"] += 1
+        raw["rows_json"] = canonical(rows)
+    else:
+        raw["archive_kind"] = "app.evil"
+    path.write_bytes(gzip.compress(canonical(raw).encode("utf-8"), mtime=0))
+    with pytest.raises(ValueError, match="Archive checksum mismatch|Unknown bar archive kind"):
+        load_bar_archive(path)
+    with pytest.raises(ValueError, match="Corrupted immutable bar cache"):
+        storage.cache_archive(item)
+
+
+def test_cli_replays_persisted_multi_vintage_feature_bundle(tmp_path, monkeypatch, capsys):
+    store = vintaged_store(tmp_path / "a")
+    times = (evaluation_time(), evaluation_time(80))
+    bundle = tmp_path / "features.json"
+    bundle.write_text(canonical(feature_bundle(store, ["TEST"])), encoding="utf-8")
+    request_file = tmp_path / "request.json"
+    request_file.write_text(canonical({"run_id": "cli", "symbols": ["TEST"], "evaluation_times": times}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["runner", "--request", str(request_file), "--features", str(bundle),
+                                      "--output-root", str(tmp_path / "cli"), "--labels-as-of", NOW.isoformat()])
+    runner.main()
+    out = json.loads(capsys.readouterr().out)
+    expected = run_backtest(ReplayRequest("cli", ("TEST",), times), build_feature_archive(store, ["TEST"]), None,
+                            output_root=tmp_path / "memory", labels_as_of=NOW)
+    assert out["snapshots"] == expected.snapshot_count == 2 and out["failures"] == expected.failure_count
+
+    def snapshot_ids(directory):
+        lines = (Path(directory) / "replay_snapshots.jsonl").read_text(encoding="utf-8").splitlines()
+        return sorted(json.loads(line)["snapshot_id"] for line in lines)
+    assert snapshot_ids(out["directory"]) == snapshot_ids(expected.directory)
+    cached = [load_bar_archive(p) for p in (Path(out["directory"]) / "bar_cache").glob("*.json.gz")]
+    assert sorted(type(a).__name__ for a in cached) == ["VintagedBarArchive", "VintagedBarArchive"]
+
+
+def test_untagged_reload_of_vintage_rows_selects_the_same_bars(tmp_path):
+    """Technical V2 already keeps the latest eligible revision per candle, so even
+    an untagged reload must agree with VintagedBarArchive at every T."""
+    item = MarketArchive(vintaged_store(tmp_path / "a")).to_bar_archive("TEST")
+    untagged = BarArchive(**asdict(item))
+    for index in (40, 65, 80):
+        pd.testing.assert_frame_equal(untagged.as_of(contract(evaluation_time(index))),
+                                      item.as_of(contract(evaluation_time(index))))

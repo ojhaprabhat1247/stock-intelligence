@@ -3,7 +3,12 @@
 Features only: the returned FeatureArchive has no outcome capability. Labels
 must use a separately constructed OutcomeStore (app.backtesting.labels).
 """
+from dataclasses import asdict
+import json
+
 from app.backtesting.archives import ArchiveError, FeatureArchive
+from app.backtesting.models import canonical
+from app.backtesting.storage import bar_archive_payload
 from .corporate_actions import CorporateActionLedger, SHARE_COUNT_ACTIONS
 from .fundamental_archive import FundamentalArchive
 from .market_archive import MarketArchive
@@ -12,8 +17,8 @@ from .sector_archive import SectorArchive
 from .universe_archive import UniverseArchive
 
 
-def build_feature_archive(store, symbols, *, benchmarks=("^NSEI",), bar_source=None, fundamental_source=None,
-                          reporting_basis=None, sectors_until=None):
+def _feature_inputs(store, symbols, *, benchmarks=("^NSEI",), bar_source=None, fundamental_source=None,
+                    reporting_basis=None, sectors_until=None):
     symbols = sorted({s.strip().upper() for s in symbols})
     sectors = SectorArchive(store).feature_payloads(symbols, until=sectors_until) if sectors_until else ()
     market, bars = MarketArchive(store), []
@@ -26,7 +31,20 @@ def build_feature_archive(store, symbols, *, benchmarks=("^NSEI",), bar_source=N
     fundamentals = FundamentalArchive(store)
     histories = [h for h in (fundamentals.to_fundamental_history(s, reporting_basis=reporting_basis,
                  source=fundamental_source) for s in symbols) if h is not None]
-    return FeatureArchive(tuple(bars), fundamentals=histories, sectors=sectors)
+    return tuple(bars), histories, tuple(sectors)
+
+
+def build_feature_archive(store, symbols, **options):
+    bars, histories, sectors = _feature_inputs(store, symbols, **options)
+    return FeatureArchive(bars, fundamentals=histories, sectors=sectors)
+
+
+def feature_bundle(store, symbols, **options):
+    """JSON-ready --features bundle for app.backtesting.runner; vintaged bars reload as VintagedBarArchive."""
+    bars, histories, sectors = _feature_inputs(store, symbols, **options)
+    return {"bars": [bar_archive_payload(b) for b in bars],
+            "fundamentals": [json.loads(canonical(asdict(h))) for h in histories],
+            "sectors": [json.loads(canonical(s)) for s in sectors]}
 
 
 def membership_snapshots(store, universe_id, *, until):

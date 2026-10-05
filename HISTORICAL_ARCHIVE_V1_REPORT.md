@@ -170,8 +170,19 @@ unchanged. Archive data feeds features only; labels still require a separately c
 after snapshots are frozen. `archive_status(store, symbols, T)` reports each channel's readiness with an
 explicit reason instead of neutral values.
 
-Limitation: `RunStorage` / the runner CLI reload bars as plain `BarArchive`. A multi-vintage archive reloaded
-that way hits Technical V2's duplicate-candle check and fails closed; use `build_feature_archive` directly.
+Persistence: a persisted bar archive records its kind. `bar_archive_payload` (in `app/backtesting/storage.py`)
+adds `archive_kind: "VINTAGED"` for `VintagedBarArchive`, and that tag is included in its `content_hash`.
+`bar_archive_from_payload` rebuilds the class from a fixed allowlist (`PLAIN`, `VINTAGED`) and rejects unknown
+kinds. Payloads without a tag load as a plain `BarArchive`, so existing caches and bundles keep the same bytes
+and hashes. `RunStorage.cache_archive`/`load_bar_archive` and the runner CLI (`load_feature_bundle`) both use
+this factory. `feature_bundle(store, symbols)` writes the `--features` JSON for
+`python -m app.backtesting.runner`. A reload gives the same latest-eligible vintage at T, and editing or
+removing the kind tag fails the checksum.
+
+Correction to the first version of this report: it said a plain `BarArchive` reload of multi-vintage rows fails
+on duplicate candles. That was never tested, and it is wrong. Technical V2 `eligible_bars` already keeps only
+the latest eligible revision for each candle, so an untagged reload selects the same bars. A test now checks
+this. The kind tag makes the stored type and hash explicit; it does not fix a selection bug.
 
 ## Real validation
 
@@ -208,10 +219,16 @@ and point-in-time membership, which no available source provides.
 
 ## Tests
 
-`tests/test_historical_archive.py` (46 tests) covers the 32 required cases plus validation edge cases,
-replay with corrected bar vintages, unverified-archive fail-closed status, and byte identity of
-`app/technical_v2`, Decision/risk engines, `app/discovery`, `app/forecasting`, `app/valuation`,
-`app/backtesting`, `app/fundamentals` and `app/data` against `fbcfb0d`.
+`tests/test_historical_archive.py` (54 tests) covers:
+- the 32 required cases, plus validation edge cases;
+- replay with corrected bar vintages and fail-closed status for unverified archives;
+- persistence: a multi-vintage archive reloaded from storage selects the same vintage, a later vintage does not
+  change an earlier replay after reload, legacy plain payloads load unchanged, corruption and unknown kinds
+  fail closed, and an offline CLI replay of a persisted multi-vintage bundle gives the same snapshot IDs as the
+  in-memory run;
+- byte identity against `fbcfb0d` of `app/technical_v2`, the Decision/risk engines, `app/discovery`,
+  `app/forecasting`, `app/valuation`, `app/fundamentals`, `app/data` and `app/backtesting`. In `app/backtesting`,
+  `storage.py` and `runner.py` are excluded: they only gained tagged (de)serialization and `load_feature_bundle`.
 
 ## Known limitations
 
@@ -223,7 +240,8 @@ replay with corrected bar vintages, unverified-archive fail-closed status, and b
 - Company financial type stays `UNKNOWN` unless a sourced classification with availability is provided.
 - Corporate actions from Yahoo have no announcement clock and are not reconciled.
 - Single-writer store; no concurrent ingestion lock.
-- Multi-vintage bar archives are not round-tripped through `RunStorage` / runner CLI.
+- `--outcomes` bundles use the same factory, but this package only builds feature bundles; no outcome
+  archive is built from the historical archive.
 
 ## Remaining work before out-of-sample / walk-forward evaluation and calibration
 
