@@ -18,9 +18,10 @@ from .universe_archive import UniverseArchive
 
 
 def _feature_inputs(store, symbols, *, benchmarks=("^NSEI",), bar_source=None, fundamental_source=None,
-                    reporting_basis=None, sectors_until=None):
+                    reporting_basis=None, sectors_until=None, sectors_scheme=None):
     symbols = sorted({s.strip().upper() for s in symbols})
-    sectors = SectorArchive(store).feature_payloads(symbols, until=sectors_until) if sectors_until else ()
+    sectors = (SectorArchive(store).feature_payloads(symbols, until=sectors_until, scheme=sectors_scheme)
+               if sectors_until else ())
     market, bars = MarketArchive(store), []
     for symbol in sorted(set(symbols) | set(benchmarks) | {p["benchmark"] for p in sectors}):
         try:
@@ -51,7 +52,7 @@ def membership_snapshots(store, universe_id, *, until):
     return UniverseArchive(store).membership_snapshots(universe_id, until=until)
 
 
-def archive_status(store, symbols, at, *, universe_id=None, reporting_basis=None):
+def archive_status(store, symbols, at, *, universe_id=None, reporting_basis=None, sector_scheme=None):
     """Explicit per-channel readiness at T. Missing data is a reason, not neutral."""
     market, fundamentals = MarketArchive(store), FundamentalArchive(store)
     ledger, sectors = CorporateActionLedger(store), SectorArchive(store)
@@ -77,8 +78,8 @@ def archive_status(store, symbols, at, *, universe_id=None, reporting_basis=None
             except ArchiveError as error:
                 channels["corporate_actions"] = str(error)
         try:
-            sectors.classification_as_of(symbol, at)
-            channels["sector"] = "VERIFIED_POINT_IN_TIME"
+            sector = sectors.classification_as_of(symbol, at, scheme=sector_scheme)
+            channels["sector"] = "VERIFIED_POINT_IN_TIME" if sector.benchmark else "VERIFIED_SECTOR_BENCHMARK_UNVERIFIED"
         except ArchiveError as error:
             channels["sector"] = str(error)
         status[symbol] = channels
