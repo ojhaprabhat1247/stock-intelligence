@@ -4,7 +4,7 @@ Scales verified forward daily-bar capture from a fixed symbol list (RELIANCE, TC
 NSE cash-equity universe. The verified core is unchanged. Every verified bar still goes through
 `DailyBarCapture -> HistoricalBarVersion -> MarketArchive -> ArchiveStore` into the one existing archive.
 
-Base: `master` @ `3fa9da4`.
+Base: `master` @ `3fa9da4`. Clock-ordering hotfix based on `master` @ `7207476` (PR #7 merge).
 
 ## Files
 
@@ -60,6 +60,28 @@ counted in the stock denominator. Benchmarks must be explicit index tickers (`^.
 collide with stock symbols.
 
 Production uses one Angel instrument-master download per process. The universe and the capture adapter share it.
+
+### Freshness clock ordering (hotfix after the first real run)
+
+The first real `--plan-only` run returned `UNIVERSE_UNAVAILABLE` with
+`STALE_OR_FUTURE_UNIVERSE_SNAPSHOT`. The Angel master was not stale. The runner read the clock (T0) **before**
+calling `ProductionSources.universe()` and passed it as `evaluation_time`. On a cache miss,
+`AngelInstrumentMaster.snapshot()` then downloads the master and stamps `fetched_at = T1` when the download
+finishes, so `available_at (T1) > evaluation_time (T0)`. `UniverseService` correctly rejected that snapshot as
+being from the future.
+
+The fix changes only the caller. The universe loader now receives the clock itself, not a timestamp.
+`ProductionSources.universe(clock)` calls `UniverseService(..., clock=clock).load(mode="LIVE")`, and
+`UniverseService` reads that clock after `provider.load_current()` returns. The plan's `created_at` is also read
+after the universe load. All of these are unchanged:
+- the check `observed_at <= available_at <= evaluation time`;
+- `max_age` (12 h);
+- the `fetched_at` stamping;
+- historical replay;
+- `UniverseService` and `AngelInstrumentMaster`.
+
+Tests inject a deterministic clock. A simulated download advances that clock and is stamped at completion, so a
+slow cache miss is modelled without any wall-clock sleeps.
 
 ## Current universe is not historical membership
 
@@ -303,8 +325,20 @@ activates a new full plan and skips the symbols already archived.
 
 ## Validation (exact counts)
 
-All run with `~/si-venv/bin/python` (Python 3.12) from the repository root on this branch. Per-suite counts come
-from the same full run.
+All runs used `~/si-venv/bin/python` (Python 3.12) from the repository root.
+
+Clock-ordering hotfix (branch based on `7207476`):
+
+| Command / suite | Result |
+|---|---|
+| `pytest tests/test_broad_universe_capture.py` | 98 passed (85 from PR #7 + 13 new clock-ordering tests) |
+| universe: `test_dynamic_universe` + `test_symbol_universe` + `test_universe_selection` / `test_angel_instrument_master` | 81 / 3 passed |
+| capture: `test_daily_bar_capture` / `test_capture_operations` | 93 / 60 passed |
+| `pytest -q -p no:cacheprovider` (full) | **2162 passed**, 6 warnings (pre-existing). PR #7 merge gave 2149, so the difference is the 13 new tests. |
+| new tests run against the pre-fix runner | 7 failed (STALE_OR_FUTURE on the simulated download); all pass with the fix |
+| `python -m compileall app -q`, `git diff --check`, pyflakes on changed files | clean |
+
+PR #7 (based on `3fa9da4`):
 
 | Command / suite | Result |
 |---|---|
