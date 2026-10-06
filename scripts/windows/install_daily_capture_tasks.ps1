@@ -8,6 +8,9 @@ run_daily_capture.ps1 at 17:30 and 21:00 IST. No administrator rights are needed
 as the current user while logged on (LogonType Interactive), with StartWhenAvailable so a run
 missed while the machine slept starts later; the job itself refuses expired or unsettled sessions.
 Re-running replaces the tasks (idempotent). Trading-day logic is NOT encoded here.
+-BroadUniverse (opt-in) re-registers the same two tasks for broad current-universe capture; it
+requires -Provider ANGEL_ONE, needs no symbols file and uses a longer task time limit. Without it
+the fixed symbols-file tasks are registered exactly as before.
 #>
 [CmdletBinding()]
 param(
@@ -17,7 +20,9 @@ param(
     [string]$Provider = "YAHOO",
     [string]$ArchiveRoot = "storage\historical_archive",
     [string]$LogDir = "logs\capture",
-    [switch]$IncludeWeekends
+    [switch]$IncludeWeekends,
+    [switch]$BroadUniverse,
+    [int]$BatchSize = 50
 )
 
 Set-StrictMode -Version Latest
@@ -27,13 +32,23 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-CaptureRepoRoot -RepoRoot $RepoRoot
 $python = Resolve-CapturePython -RepoRoot $RepoRoot
 if ($null -eq $python) { throw "Python not found: create .venv in the repository root first." }
-if (-not (Test-Path -LiteralPath (Resolve-CapturePath -RepoRoot $RepoRoot -Path $SymbolsFile) -PathType Leaf)) {
+if ($BroadUniverse) {
+    if ($Provider.Trim().ToUpperInvariant() -ne "ANGEL_ONE") {
+        throw "-BroadUniverse requires -Provider ANGEL_ONE."
+    }
+} elseif (-not (Test-Path -LiteralPath (Resolve-CapturePath -RepoRoot $RepoRoot -Path $SymbolsFile) -PathType Leaf)) {
     throw "Symbols file not found: copy config\capture_symbols.example.txt to $SymbolsFile and edit it."
 }
 
-$generator = @("-m", "app.historical_data.capture_schedule", "--repo-root", $RepoRoot,
-    "--symbols-file", $SymbolsFile, "--benchmarks", $Benchmarks, "--provider", $Provider,
-    "--archive-root", $ArchiveRoot, "--log-dir", $LogDir)
+if ($BroadUniverse) {
+    $generator = @("-m", "app.historical_data.broad_capture_schedule", "--repo-root", $RepoRoot,
+        "--batch-size", "$BatchSize", "--benchmarks", $Benchmarks, "--provider", $Provider,
+        "--archive-root", $ArchiveRoot, "--log-dir", $LogDir)
+} else {
+    $generator = @("-m", "app.historical_data.capture_schedule", "--repo-root", $RepoRoot,
+        "--symbols-file", $SymbolsFile, "--benchmarks", $Benchmarks, "--provider", $Provider,
+        "--archive-root", $ArchiveRoot, "--log-dir", $LogDir)
+}
 if ($IncludeWeekends) { $generator += "--include-weekends" }
 Push-Location -LiteralPath $RepoRoot
 try {
@@ -62,8 +77,12 @@ foreach ($definition in $definitions) {
     $action = New-ScheduledTaskAction -Execute $definition.execute -Argument $definition.arguments `
         -WorkingDirectory $definition.working_directory
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $definition.days -At $localTime
+    $limitHours = 1
+    if ($null -ne $definition.PSObject.Properties["execution_limit_hours"]) {
+        $limitHours = [int]$definition.execution_limit_hours
+    }
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
-        -ExecutionTimeLimit (New-TimeSpan -Hours 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        -ExecutionTimeLimit (New-TimeSpan -Hours $limitHours) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $definition.name -TaskPath $definition.task_path -Action $action `
         -Trigger $trigger -Settings $settings -Principal $principal -Force `

@@ -7,6 +7,9 @@ Invoked by Task Scheduler at 17:30 and 21:00 IST. The capture job itself decides
 latest completed NSE session is capturable (holidays, special sessions, settlement delay,
 capture window); this script only runs it from the repository root, logs stdout/stderr and
 returns the job's exit code (0 completed, 1 partial, 2 blocked, 3 corrupt/lock ambiguous).
+With -BroadUniverse (opt-in) it runs app.historical_data.broad_capture_runner over the current
+NSE cash-equity universe instead (ANGEL_ONE only, no symbols file) and writes the missing
+symbols of the session to broad_missing_<date>.txt in the log directory.
 No environment variables or credentials are printed.
 #>
 [CmdletBinding()]
@@ -16,7 +19,9 @@ param(
     [string]$Benchmarks = "^NSEI",
     [string]$Provider = "YAHOO",
     [string]$ArchiveRoot = "storage\historical_archive",
-    [string]$LogDir = "logs\capture"
+    [string]$LogDir = "logs\capture",
+    [switch]$BroadUniverse,
+    [int]$BatchSize = 50
 )
 
 Set-StrictMode -Version Latest
@@ -43,17 +48,26 @@ if ($null -eq $python) {
     Write-CaptureLog "=== capture end $((Get-Date).ToString('o')) exit=2 reason=PYTHON_NOT_FOUND"
     exit 2
 }
-$symbolsPath = Resolve-CapturePath -RepoRoot $RepoRoot -Path $SymbolsFile
-if (-not (Test-Path -LiteralPath $symbolsPath -PathType Leaf)) {
-    Write-CaptureLog "=== capture end $((Get-Date).ToString('o')) exit=2 reason=SYMBOLS_FILE_MISSING (copy config\capture_symbols.example.txt)"
-    exit 2
+if ($BroadUniverse) {
+    $missingFile = Join-Path $logDirectory ("broad_missing_{0}.txt" -f (Get-Date -Format "yyyy-MM-dd"))
+    $arguments = @("-m", "app.historical_data.broad_capture_runner",
+        "--provider", $Provider,
+        "--batch-size", "$BatchSize",
+        "--archive-root", (Resolve-CapturePath -RepoRoot $RepoRoot -Path $ArchiveRoot),
+        "--output-missing", $missingFile,
+        "--ops-log", $opsLog)
+} else {
+    $symbolsPath = Resolve-CapturePath -RepoRoot $RepoRoot -Path $SymbolsFile
+    if (-not (Test-Path -LiteralPath $symbolsPath -PathType Leaf)) {
+        Write-CaptureLog "=== capture end $((Get-Date).ToString('o')) exit=2 reason=SYMBOLS_FILE_MISSING (copy config\capture_symbols.example.txt)"
+        exit 2
+    }
+    $arguments = @("-m", "app.historical_data.capture_runner",
+        "--symbols-file", $symbolsPath,
+        "--provider", $Provider,
+        "--archive-root", (Resolve-CapturePath -RepoRoot $RepoRoot -Path $ArchiveRoot),
+        "--ops-log", $opsLog)
 }
-
-$arguments = @("-m", "app.historical_data.capture_runner",
-    "--symbols-file", $symbolsPath,
-    "--provider", $Provider,
-    "--archive-root", (Resolve-CapturePath -RepoRoot $RepoRoot -Path $ArchiveRoot),
-    "--ops-log", $opsLog)
 if (-not [string]::IsNullOrWhiteSpace($Benchmarks)) {
     $arguments += @("--benchmarks", $Benchmarks)
 }
