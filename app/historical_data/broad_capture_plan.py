@@ -15,6 +15,7 @@ The archive is the only truth for captured bars: coverage is always recomputed f
 VERIFIED_POINT_IN_TIME forward-capture bars; a checkpoint only carries attempt bookkeeping.
 """
 from dataclasses import asdict, dataclass, fields
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from .store import ArchiveCorruptionError, atomic_write
 
 PLAN_SCHEMA_VERSION = "broad-capture-plan-v1.0"
 CHECKPOINT_SCHEMA_VERSION = "broad-capture-checkpoint-v1.0"
-CAPTURE_ELIGIBILITY_VERSION = "broad-capture-eligibility-v1.0"
+CAPTURE_ELIGIBILITY_VERSION = "broad-capture-eligibility-v1.1"
 CAPTURE_POLICY_VERSION = f"{CAPTURE_SCHEMA_VERSION}:{VERIFICATION_BASIS}"
 UNIVERSE_LABELS = ("CURRENT_OPERATIONAL_CAPTURE_UNIVERSE", "NOT_SURVIVORSHIP_FREE_EVIDENCE")
 UNIVERSE_SOURCE = "ANGEL_INSTRUMENT_MASTER"
@@ -92,7 +93,7 @@ def capture_universe(snapshot):
     if snapshot.point_in_time_status != "CURRENT_ONLY_NOT_SURVIVORSHIP_FREE":
         raise UniverseUnavailable("UNIVERSE_NOT_CURRENT_OPERATIONAL")
     excluded = dict(snapshot.rejected_reasons)
-    chosen = {}
+    candidates = set()
     for item in snapshot.instruments:
         symbol = item.symbol.strip().upper()
         reason = None
@@ -101,12 +102,24 @@ def capture_universe(snapshot):
         elif (item.exchange != "NSE" or (item.series or "").upper() != "EQ" or item.metadata.get("expiry")
               or not item.token or item.trading_symbol.upper() != symbol + "-EQ"):
             reason = "CAPTURE_NOT_NSE_CASH_EQUITY"
-        elif symbol in chosen:
-            reason = "CAPTURE_AMBIGUOUS_SYMBOL"
         if reason:
             excluded[reason] = excluded.get(reason, 0) + 1
             continue
-        chosen[symbol] = (symbol, item.trading_symbol.upper(), str(item.token))
+        candidates.add((symbol, item.trading_symbol.upper(), str(item.token).strip()))
+    # An identity must be unique on both symbol and token; every candidate in a collision is excluded,
+    # so no winner is chosen and the result is independent of input order.
+    symbol_counts = Counter(c[0] for c in candidates)
+    token_counts = Counter(c[2] for c in candidates)
+    chosen = {}
+    for candidate in sorted(candidates):
+        if symbol_counts[candidate[0]] > 1:
+            reason = "CAPTURE_AMBIGUOUS_SYMBOL"
+        elif token_counts[candidate[2]] > 1:
+            reason = "CAPTURE_AMBIGUOUS_TOKEN"
+        else:
+            chosen[candidate[0]] = candidate
+            continue
+        excluded[reason] = excluded.get(reason, 0) + 1
     if not chosen:
         raise UniverseUnavailable("UNIVERSE_EMPTY_AFTER_CAPTURE_ELIGIBILITY")
     retrieved = snapshot.available_at.isoformat() if snapshot.available_at is not None else None

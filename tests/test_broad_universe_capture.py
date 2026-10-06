@@ -187,12 +187,47 @@ def test_capture_eligibility_never_guesses_unkeyable_or_ambiguous_instruments():
                       provider="ANGEL_INSTRUMENT_MASTER", observed_at=now, available_at=now, token="1")
         values.update(changes)
         return UniverseInstrument(**values)
-    snapshot = UniverseSnapshot((item("GOOD"), item("^IDX"), item("NOTOKEN", token=None), item("BSEX", exchange="BSE"),
-                                 item("GOOD", token="2")), "ANGEL_INSTRUMENT_MASTER", "v", now, now)
+    snapshot = UniverseSnapshot((item("GOOD", token="9"), item("TWIN"), item("^IDX"), item("NOTOKEN", token=None),
+                                 item("BSEX", exchange="BSE"), item("TWIN", token="2")),
+                                "ANGEL_INSTRUMENT_MASTER", "v", now, now)
     universe = bp.capture_universe(snapshot)
     assert universe.symbols == ("GOOD",)
-    assert universe.excluded == {"CAPTURE_AMBIGUOUS_SYMBOL": 1, "CAPTURE_NOT_NSE_CASH_EQUITY": 2,
+    assert universe.excluded == {"CAPTURE_AMBIGUOUS_SYMBOL": 2, "CAPTURE_NOT_NSE_CASH_EQUITY": 2,
                                  "CAPTURE_SYMBOL_PATTERN_UNSUPPORTED": 1}
+
+
+def shared_token_snapshot(order):
+    now = utc(AFTER_CLOSE)
+    tokens = {"AAA": "7", "BBB": "7", "CCC": "8", "DDD": "9", "EEE": "10", "FFF": "10", "GGG": "10"}
+    items = [UniverseInstrument(symbol=s, exchange="NSE", trading_symbol=s + "-EQ", instrument_type=None, series="EQ",
+                                provider="ANGEL_INSTRUMENT_MASTER", observed_at=now, available_at=now,
+                                token=tokens[s]) for s in order]
+    return UniverseSnapshot(tuple(items), "ANGEL_INSTRUMENT_MASTER", "v", now, now)
+
+
+def test_symbols_sharing_a_token_are_all_excluded_independent_of_order():
+    order = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG"]
+    universes = [bp.capture_universe(shared_token_snapshot(o))
+                 for o in (order, list(reversed(order)), ["BBB", "GGG", "CCC", "AAA", "FFF", "DDD", "EEE"])]
+    for universe in universes:
+        assert universe.symbols == ("CCC", "DDD")
+        assert universe.excluded == {"CAPTURE_AMBIGUOUS_TOKEN": 5}
+    assert len({(u.instruments, tuple(u.excluded.items())) for u in universes}) == 1
+    unique_only = bp.capture_universe(shared_token_snapshot(["DDD", "CCC"]))
+    assert unique_only.instruments == universes[0].instruments == (("CCC", "CCC-EQ", "8"), ("DDD", "DDD-EQ", "9"))
+    assert unique_only.excluded == {}
+
+
+def test_shared_token_never_reaches_plan_manifest_or_provider(root, capsys):
+    sources = Sources(names(6))
+    sources.rows.append(master_row("TWIN", 1000))  # same Angel token as S0000
+    code, out = broad(capsys, root, sources, "--batch-size", "2")
+    assert code == 0 and out["plan"]["universe_size"] == 5 and out["plan"]["excluded_counts"]["CAPTURE_AMBIGUOUS_TOKEN"] == 2
+    plan_files = [v for k, v in tree(root).items() if "/plans/" in k]
+    assert len(plan_files) == 1 and b"TWIN" not in plan_files[0] and b'"S0000"' not in plan_files[0]
+    assert b'"CAPTURE_AMBIGUOUS_TOKEN":2' in plan_files[0].replace(b" ", b"")
+    assert "TWIN" not in sources.provider.calls and "S0000" not in sources.provider.calls
+    assert not verified(root, "TWIN") and not verified(root, "S0000") and verified(root, "S0001")
 
 
 def test_historical_replay_universe_is_refused_for_capture():

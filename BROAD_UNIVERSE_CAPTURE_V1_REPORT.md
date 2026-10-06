@@ -15,7 +15,7 @@ Base: `master` @ `3fa9da4`.
 | `app/historical_data/broad_capture_status.py` | Read-only broad status (`HEALTHY/PARTIAL/STALE/BLOCKED/CORRUPT/NO_HISTORY`) |
 | `app/historical_data/broad_capture_schedule.py` | Opt-in broad Task Scheduler definitions (ANGEL_ONE only) |
 | `scripts/windows/run_daily_capture.ps1`, `install_daily_capture_tasks.ps1` | New opt-in `-BroadUniverse` / `-BatchSize` switches. Fixed-list mode is unchanged and remains the default. |
-| `tests/test_broad_universe_capture.py` | 83 tests (fake provider + fake instrument master) |
+| `tests/test_broad_universe_capture.py` | 85 tests (fake provider + fake instrument master) |
 
 Not modified: `daily_bar_capture.py`, `store.py`, `market_archive.py`, `capture_runner.py`, `capture_status.py`,
 `capture_lock.py`, `capture_schedule.py`, `models.py`, `validation.py`, `ingestion.py`, all of `app/data/**`,
@@ -49,9 +49,12 @@ checks, duplicate/conflict semantics and archive integrity. Its receipts are wri
 The universe is the existing production current universe: `UniverseService(AngelUniverseProvider(...)).load(mode="LIVE")`,
 filtered by the existing `filter_instruments`. That logic drops non-NSE, inactive, derivative/expiry, ETF/ETN/fund,
 non-equity, non-`EQ`-series and malformed instruments, rejects conflicting identities, and collapses identical
-duplicates. `capture_universe()` then adds one narrow capture check (`broad-capture-eligibility-v1.0`): a symbol must
-be keyable and unambiguous, meaning the trading symbol is exactly `<SYMBOL>-EQ`, it has a token, and its symbol and
-token are unique. Otherwise it is excluded and counted by reason. It never guesses an instrument. No list is
+duplicates. `capture_universe()` then adds one narrow capture check (`broad-capture-eligibility-v1.1`): a symbol must
+be exactly `<SYMBOL>-EQ` on NSE `EQ` with a token, and the identity must be unique on **both** symbol and token.
+`filter_instruments` only groups by `(exchange, symbol)`, so it does not catch two different symbols that share one
+Angel token. The capture check therefore groups candidates by symbol and by token, and excludes **every** candidate
+involved in a collision (`CAPTURE_AMBIGUOUS_SYMBOL`, `CAPTURE_AMBIGUOUS_TOKEN`). No winner is chosen, so the result
+and the exclusion counts do not depend on input order. It never guesses an instrument. No list is
 scraped or maintained by hand. Benchmarks (`^NSEI` by default) are explicit, captured as their own group, and never
 counted in the stock denominator. Benchmarks must be explicit index tickers (`^...`), so they cannot
 collide with stock symbols.
@@ -270,7 +273,7 @@ activates a new full plan and skips the symbols already archived.
 |---|---|---|
 | 1, 2 | deterministic ordering / plan hash | `test_plan_is_deterministic_sha256_and_independent_of_input_order_and_creation_time`, `test_any_identity_input_changes_plan_hash` |
 | 3 | benchmarks excluded from stock universe | `test_benchmarks_stay_separate_from_stock_universe` |
-| 4, 5 | derivatives / ambiguous excluded | `test_universe_reuses_production_eligibility_and_counts_exclusions`, `test_capture_eligibility_never_guesses_unkeyable_or_ambiguous_instruments` |
+| 4, 5 | derivatives / ambiguous excluded | `test_universe_reuses_production_eligibility_and_counts_exclusions`, `test_capture_eligibility_never_guesses_unkeyable_or_ambiguous_instruments`, `test_symbols_sharing_a_token_are_all_excluded_independent_of_order`, `test_shared_token_never_reaches_plan_manifest_or_provider` |
 | 6 | current universe not historical membership | `test_historical_replay_universe_is_refused_for_capture`, labels asserted in `test_full_capture_...` |
 | 7-9 | exact split, no omission, no duplication | `test_batches_are_fixed_size_ordered_without_overlap_or_omission` |
 | 10 | batch_size validation | `test_invalid_batch_size_rejected`, `test_invalid_config_blocks_before_lock_universe_or_provider` |
@@ -305,7 +308,7 @@ from the same full run.
 
 | Command / suite | Result |
 |---|---|
-| `pytest tests/test_broad_universe_capture.py` (new) | 83 passed |
+| `pytest tests/test_broad_universe_capture.py` (new) | 85 passed |
 | capture: `test_daily_bar_capture` / `test_capture_operations` | 93 / 60 passed |
 | archive: `test_historical_archive` | 55 passed |
 | backtesting: `test_backtesting_replay` / `test_backtesting_evaluation` | 41 / 28 passed |
@@ -319,7 +322,7 @@ from the same full run.
 | Valuation (`valuation` / `integration` / `provenance`) | 91 / 19 / 21 passed |
 | Fundamentals (`engine` / `evidence` / `metrics` / `normalizer` / `provider` / `catalyst_v14` / NSE provider) | 3 / 7 / 10 / 8 / 11 / 3 / 5 passed |
 | Decision (`decision_engine` / `decision_precision`) | 19 / 54 passed |
-| `pytest -q -p no:cacheprovider` (full) | **2147 passed**, 6 warnings (pre-existing). `master` @ `3fa9da4` gives 2064 passed, so the difference is the 83 new tests. |
+| `pytest -q -p no:cacheprovider` (full) | **2149 passed**, 6 warnings (pre-existing). `master` @ `3fa9da4` gives 2064 passed, so the difference is the 85 new tests. |
 | `python -m compileall app -q` | exit 0 |
 | `git diff --check` | clean (new files also checked for trailing whitespace) |
 | pyflakes 3.4.0 on the changed Python files | clean (system Python, because `~/si-venv` has no pyflakes) |
