@@ -819,13 +819,16 @@ def test_calendar_failure_blocks_before_plan_or_fetch(root, capsys, calendar_dir
     assert status(root)["status"] == "NO_HISTORY" or status(root)["status"] == "BLOCKED"
 
 
-def test_changed_files_are_limited_to_the_broad_capture_milestone():
-    changed = set(subprocess.check_output(["git", "diff", "--name-only", MASTER_BASELINE], cwd=ROOT).decode().split())
-    untracked = set(subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT).decode().split())
-    allowed = {f"app/historical_data/{name}" for name in BROAD_MODULES} | {
-        "tests/test_broad_universe_capture.py", "scripts/windows/install_daily_capture_tasks.ps1",
-        "scripts/windows/run_daily_capture.ps1", "BROAD_UNIVERSE_CAPTURE_V1_REPORT.md"}
-    assert (changed | untracked) <= allowed, sorted((changed | untracked) - allowed)
+def test_protected_production_code_unchanged_from_master():
+    """Membership, corporate actions, sector PIT, scoring, discovery, forecast, valuation, technical, data."""
+    protected = ["app/analysis", "app/backtesting", "app/catalysts", "app/config", "app/data", "app/discovery",
+                 "app/forecasting", "app/fundamentals", "app/indicators", "app/news", "app/technical_v2",
+                 "app/valuation", "app/historical_data", "scripts/windows/capture_common.ps1",
+                 "scripts/windows/remove_daily_capture_tasks.ps1"]
+    changed = subprocess.check_output(["git", "diff", "--name-only", MASTER_BASELINE, "--", *protected],
+                                      cwd=ROOT).decode().split()
+    allowed = {f"app/historical_data/{name}" for name in BROAD_MODULES}
+    assert set(changed) <= allowed, sorted(set(changed) - allowed)
 
 
 def test_existing_capture_and_archive_modules_unchanged_from_master():

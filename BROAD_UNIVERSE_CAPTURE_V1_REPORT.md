@@ -20,7 +20,8 @@ Base: `master` @ `3fa9da4`.
 Not modified: `daily_bar_capture.py`, `store.py`, `market_archive.py`, `capture_runner.py`, `capture_status.py`,
 `capture_lock.py`, `capture_schedule.py`, `models.py`, `validation.py`, `ingestion.py`, all of `app/data/**`,
 `app/backtesting/**`, and the scoring/decision/discovery/forecast/valuation/technical/fundamental/membership/
-corporate-action/sector code. A test checks that the branch diff touches only the files listed above.
+corporate-action/sector code. A test checks that no protected production path differs from `3fa9da4`
+except the new broad modules.
 
 ## Architecture
 
@@ -294,7 +295,7 @@ activates a new full plan and skips the symbols already archived.
 | 39-41 | old scheduler unchanged, broad scheduler, quoting | `test_fixed_list_schedule_is_byte_identical_to_master`, `test_broad_schedule_is_opt_in_angel_only_and_quotes_spaces`, `test_broad_schedule_cli`, `test_installer_keeps_fixed_mode_default_and_gates_broad_mode`, `test_run_script_broad_mode_needs_no_symbols_file_and_preserves_exit_code` |
 | 42 | no secrets in plan/receipt/log | `test_ops_log_and_output_contain_no_secrets` (scans the whole archive tree) |
 | 43-45 | capture_runner / 3-symbol / capture_status unchanged | `test_existing_capture_and_archive_modules_unchanged_from_master`, `test_existing_fixed_list_capture_and_broad_capture_share_one_archive`, existing `tests/test_capture_operations.py`, `tests/test_daily_bar_capture.py` |
-| 46-52 | membership, corporate actions, sector PIT, Technical V2, Forecast, Valuation, Decision/Discovery unchanged | `test_changed_files_are_limited_to_the_broad_capture_milestone` + existing suites |
+| 46-52 | membership, corporate actions, sector PIT, Technical V2, Forecast, Valuation, Decision/Discovery unchanged | `test_protected_production_code_unchanged_from_master` + existing suites |
 | extra | 2,000-symbol scale, pacing, status, policy guards | `test_two_thousand_symbol_plan_and_resume_scale`, `test_pacing_is_serial_and_bounded`, `test_default_limits_are_conservative`, `test_status_*`, `test_broad_modules_have_no_trading_builtin_hash_or_direct_record_writes` |
 
 ## Validation (exact counts)
