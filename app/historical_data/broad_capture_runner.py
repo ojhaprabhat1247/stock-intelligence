@@ -81,9 +81,10 @@ class ProductionSources:
             self._master = AngelInstrumentMaster()
         return self._master
 
-    def universe(self, now):
+    def universe(self, clock):
+        """Freshness is judged by UniverseService against ``clock()`` read after the master snapshot is retrieved."""
         from app.data.universe import AngelUniverseProvider, UniverseService
-        return UniverseService(AngelUniverseProvider(self.master)).load(mode="LIVE", evaluation_time=now)
+        return UniverseService(AngelUniverseProvider(self.master), clock=clock).load(mode="LIVE")
 
     def adapter(self, provider, benchmarks):
         if provider not in BROAD_CAPTURE_PROVIDERS:
@@ -180,7 +181,7 @@ class BroadCapture:
         active, _ = plans.active()
         if active is not None and active.request_key() == request_key(request):
             return active, {"action": "RESUMED_FROZEN_PLAN", "universe_recomputed": False}
-        snapshot = self.universe_loader(self.now())
+        snapshot = self.universe_loader(self.now)
         universe = capture_universe(snapshot)
         plan = build_plan(request, universe, session_close=close, capture_window_closes_at=next_open,
                           created_at=self.now())
@@ -364,7 +365,10 @@ def plan_summary(plan, plans=None):
 def plan_only(args, *, universe_loader, clock=None):
     """Dry run: resolves the target session and plan identity; no lock, no fetch, no file writes."""
     from .capture_status import calendar_readiness
-    now = utc((clock or utc_now)())
+    def read_clock():
+        return utc((clock or utc_now)())
+
+    now = read_clock()
     exchange = args.exchange.strip().upper()
     delay = timedelta(minutes=args.settlement_minutes)
     summary = {"event": "broad_daily_bar_capture_plan_only", "writes": "NONE", "provider": args.provider.strip().upper()}
@@ -389,8 +393,9 @@ def plan_only(args, *, universe_loader, clock=None):
         close, next_open = close.to_pydatetime(), next_open.to_pydatetime()
     request = request_from_args(args, session.isoformat())
     try:
-        plan = build_plan(request, capture_universe(universe_loader(now)), session_close=close,
-                          capture_window_closes_at=next_open, created_at=now)
+        universe = capture_universe(universe_loader(read_clock))
+        plan = build_plan(request, universe, session_close=close, capture_window_closes_at=next_open,
+                          created_at=read_clock())
     except UniverseUnavailable as error:
         return dict(summary, outcome="BLOCKED", systemic_reasons=[UNIVERSE_UNAVAILABLE], detail=error.reason), EXIT_BLOCKED
     plans = SessionPlanStore(args.archive_root, exchange, session.isoformat())
