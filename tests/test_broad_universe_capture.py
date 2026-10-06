@@ -28,6 +28,7 @@ from test_daily_bar_capture import AFTER_CLOSE, SESSION, Clock, FakeProvider, ro
 
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_BASELINE = "3fa9da4"
+CLOCK_FIX_BASELINE = "7207476"
 SECRET = "SECRET-TOKEN-b20d"
 NEXT_OPEN = "2026-10-06T09:15:00+05:30"
 LATER = "2026-10-05T19:00:00+05:30"
@@ -67,19 +68,40 @@ class Master:
         return self.rows, self.at
 
 
+class ClockedMaster:
+    """Like AngelInstrumentMaster: the snapshot is stamped with the clock read when retrieval completes."""
+
+    def __init__(self, rows, clock, *, age=timedelta(0), download=None, skew=timedelta(0)):
+        self.rows, self.clock, self.age, self.download, self.skew = rows, clock, age, download, skew
+        self.snapshots = 0
+
+    def snapshot(self):
+        self.snapshots += 1
+        if isinstance(self.rows, Exception):
+            raise self.rows
+        if self.download:
+            self.download()
+        return self.rows, utc(self.clock()) - self.age + self.skew
+
+
+def slow_download(clock, seconds):
+    def download():
+        clock.t += timedelta(seconds=seconds)
+    return download
+
+
 class Sources:
     """Injected universe + provider (production uses the Angel instrument master and AngelOneProvider)."""
 
-    def __init__(self, symbols=(), *, provider=None, extra_rows=(), age=timedelta(minutes=1)):
+    def __init__(self, symbols=(), *, provider=None, extra_rows=(), age=timedelta(minutes=1), download=None):
         self.rows = [master_row(s, 1000 + i) for i, s in enumerate(symbols)] + list(extra_rows)
         self.provider = provider or FakeProvider("ANGEL_ONE")
-        self.age, self.universe_calls, self.adapter_requests = age, 0, []
+        self.age, self.download, self.universe_calls, self.adapter_requests = age, download, 0, []
 
-    def universe(self, now):
+    def universe(self, clock):
         self.universe_calls += 1
-        now = utc(now)
-        return UniverseService(AngelUniverseProvider(Master(self.rows, now - self.age)), clock=lambda: now).load(
-            mode="LIVE", evaluation_time=now)
+        master = ClockedMaster(self.rows, clock, age=self.age, download=self.download)
+        return UniverseService(AngelUniverseProvider(master), clock=clock).load(mode="LIVE")
 
     def adapter(self, name, benchmarks):
         self.adapter_requests.append((name, tuple(sorted(benchmarks))))
@@ -154,7 +176,7 @@ def universe_of(symbols, now=AFTER_CLOSE, reverse_rows=False):
     sources = Sources(symbols)
     if reverse_rows:
         sources.rows.reverse()
-    return bp.capture_universe(sources.universe(utc(now)))
+    return bp.capture_universe(sources.universe(Clock(now)))
 
 
 def make_plan(symbols, batch_size=25, limit=None, benchmarks=("^NSEI",), created=AFTER_CLOSE):
@@ -171,7 +193,7 @@ def test_universe_reuses_production_eligibility_and_counts_exclusions():
              master_row("DERIV", 3, expiry="30OCT2026"), master_row("NIFTYBEES", 4), master_row("ABCETF", 5, instrumenttype="ETF"),
              {**master_row("BEX", 6), "symbol": "BEX-BE"}, {**master_row("IDX", 7), "symbol": "Nifty 50", "instrumenttype": "AMXIDX"},
              master_row("DUP", 8), master_row("DUP", 9)]
-    universe = bp.capture_universe(Sources(["AAA", "ZZZ"], extra_rows=extra).universe(utc(AFTER_CLOSE)))
+    universe = bp.capture_universe(Sources(["AAA", "ZZZ"], extra_rows=extra).universe(Clock(AFTER_CLOSE)))
     assert universe.symbols == ("AAA", "ZZZ")
     assert universe.labels == ("CURRENT_OPERATIONAL_CAPTURE_UNIVERSE", "NOT_SURVIVORSHIP_FREE_EVIDENCE")
     assert universe.source == "ANGEL_INSTRUMENT_MASTER" and sum(universe.excluded.values()) == len(extra)
@@ -235,6 +257,102 @@ def test_historical_replay_universe_is_refused_for_capture():
         mode="HISTORICAL_REPLAY", evaluation_time=utc(AFTER_CLOSE))
     with pytest.raises(bp.UniverseUnavailable):
         bp.capture_universe(snapshot)
+
+
+# ---- universe freshness clock ordering (hotfix: freshness judged after the master download) --------------------
+
+class FakeAdapterSources(br.ProductionSources):
+    """The production universe path with a stand-in master; the provider is a fake (no Angel calls)."""
+
+    def __init__(self, master, provider=None):
+        super().__init__()
+        self._master = master
+        self.provider = provider or FakeProvider("ANGEL_ONE")
+
+    def adapter(self, provider, benchmarks):
+        return self.provider
+
+
+def production_universe(seconds=0, *, age=timedelta(0), skew=timedelta(0), start=AFTER_CLOSE):
+    clock = Clock(start)
+    master = ClockedMaster([master_row(s, 1000 + i) for i, s in enumerate(names(3))], clock, age=age, skew=skew,
+                           download=slow_download(clock, seconds))
+    return FakeAdapterSources(master).universe(clock), clock
+
+
+def universe_failure(snapshot):
+    return [w for w in snapshot.warnings if w.startswith("UNIVERSE_PROVIDER_FAILURE")]
+
+
+@pytest.mark.parametrize("seconds", [0, 1, 90, 600])
+def test_production_universe_fetched_after_load_started_is_fresh_not_future(seconds):
+    snapshot, clock = production_universe(seconds)
+    assert snapshot.status == "AVAILABLE" and not universe_failure(snapshot)
+    assert snapshot.point_in_time_status == "CURRENT_ONLY_NOT_SURVIVORSHIP_FREE"
+    assert snapshot.observed_at <= snapshot.available_at <= clock.t
+    assert utc(snapshot.available_at) >= utc(AFTER_CLOSE) + timedelta(seconds=seconds)
+    assert bp.capture_universe(snapshot).symbols == tuple(names(3))
+
+
+def test_strict_guard_still_rejects_snapshot_newer_than_the_evaluation_time():
+    clock = Clock(AFTER_CLOSE)
+    entered = clock()
+    master = ClockedMaster([master_row("AAA", 1)], clock, download=slow_download(clock, 90))
+    old_caller = UniverseService(AngelUniverseProvider(master)).load(mode="LIVE", evaluation_time=entered)
+    assert universe_failure(old_caller) == ["UNIVERSE_PROVIDER_FAILURE: STALE_OR_FUTURE_UNIVERSE_SNAPSHOT"]
+    future, _ = production_universe(90, skew=timedelta(minutes=5))
+    assert future.status == "UNAVAILABLE" and future.instruments == ()
+    assert universe_failure(future) == ["UNIVERSE_PROVIDER_FAILURE: STALE_OR_FUTURE_UNIVERSE_SNAPSHOT"]
+    with pytest.raises(bp.UniverseUnavailable):
+        bp.capture_universe(future)
+
+
+@pytest.mark.parametrize("age,ok", [(timedelta(hours=11, minutes=59), True), (timedelta(hours=12, minutes=1), False),
+                                    (timedelta(hours=13), False)])
+def test_max_age_is_unchanged_for_post_fetch_evaluation(age, ok):
+    snapshot, _ = production_universe(30, age=age)
+    assert (snapshot.status == "AVAILABLE") is ok
+    if not ok:
+        assert universe_failure(snapshot) == ["UNIVERSE_PROVIDER_FAILURE: STALE_OR_FUTURE_UNIVERSE_SNAPSHOT"]
+
+
+@pytest.mark.parametrize("seconds", [0, 600])
+def test_plan_only_on_slow_cache_miss_succeeds_and_writes_nothing(root, capsys, seconds):
+    clock = Clock(AFTER_CLOSE)
+    master = ClockedMaster([master_row(s, 1000 + i) for i, s in enumerate(names(7))], clock,
+                           download=slow_download(clock, seconds))
+    sources = FakeAdapterSources(master)
+    code, out = broad(capsys, root, sources, "--batch-size", "3", "--benchmarks", "^NSEI", "--plan-only", clock=clock)
+    assert code == 0 and out["outcome"] == "PLAN_ONLY" and out["writes"] == "NONE" and out["capturable_now"] is True
+    assert out["plan"]["symbol_count"] == 7 and out["plan"]["batch_count"] == 3 and out["would"] == "CREATE"
+    assert "UNIVERSE_UNAVAILABLE" not in json.dumps(out) and master.snapshots == 1
+    assert out["plan"]["universe_labels"] == ["CURRENT_OPERATIONAL_CAPTURE_UNIVERSE", "NOT_SURVIVORSHIP_FREE_EVIDENCE"]
+    assert out["plan"]["created_at"] >= utc(AFTER_CLOSE).isoformat()
+    assert not root.exists() and not sources.provider.calls
+
+
+def test_full_run_with_slow_master_download_captures_through_production_universe(root, capsys):
+    clock = Clock(AFTER_CLOSE)
+    master = ClockedMaster([master_row(s, 1000 + i) for i, s in enumerate(names(5))], clock,
+                           download=slow_download(clock, 300))
+    sources = FakeAdapterSources(master)
+    code, out = broad(capsys, root, sources, "--batch-size", "2", clock=clock)
+    assert code == 0 and out["outcome"] == "COMPLETED", out
+    assert all(verified(root, s) for s in names(5)) and master.snapshots == 1
+
+
+def test_production_universe_never_queries_master_for_historical_replay():
+    master = ClockedMaster([master_row("AAA", 1)], Clock(AFTER_CLOSE))
+    snapshot = UniverseService(AngelUniverseProvider(master)).load(mode="HISTORICAL_REPLAY",
+                                                                  evaluation_time=utc(AFTER_CLOSE))
+    assert snapshot.point_in_time_status == "HISTORICAL_UNIVERSE_UNAVAILABLE" and master.snapshots == 0
+
+
+def test_clock_hotfix_touches_only_broad_runner_and_its_tests():
+    paths = ["app", "scripts", "real_market_scan.py"]
+    changed = subprocess.check_output(["git", "diff", "--name-only", CLOCK_FIX_BASELINE, "--", *paths],
+                                      cwd=ROOT).decode().split()
+    assert set(changed) <= {"app/historical_data/broad_capture_runner.py"}, changed
 
 
 @pytest.mark.parametrize("sources", [Sources(), Sources(["AAA"], age=timedelta(hours=13))])
