@@ -25,6 +25,18 @@ def _summary(rows, eligible_count, policy, label_policy, baseline_rows=()):
         output["binary_by_class"][target] = binary_metrics(
             [r["prediction"]["probabilities"][key] for r in rows],
             [int(r["forecast_target_class"] == target) for r in rows], policy=policy, baseline_probability=baseline)
+    # Reuse existing multiclass scores; render all reliability curves through
+    # the binary implementation so configurable boundaries share one contract.
+    output["multiclass"]["calibration_buckets"] = {target: metrics["calibration_buckets"]
+        for target, metrics in output["binary_by_class"].items()}
+    output["multiclass"]["classwise_ece"] = {target: metrics["ece"]
+        for target, metrics in output["binary_by_class"].items()}
+    values = [[r["prediction"]["probabilities"][key] for key in PROBABILITY_KEYS] for r in rows]
+    top_metrics = binary_metrics([max(ps) for ps in values],
+        [int(CLASSES[max(range(3), key=lambda i: ps[i])] == r["forecast_target_class"])
+         for ps, r in zip(values, rows)], policy=policy)
+    output["multiclass"]["top_label_calibration_buckets"] = top_metrics["calibration_buckets"]
+    output["multiclass"]["ece_top_label"] = top_metrics["ece"]
     winners = [r for r in rows if r["outcome"]["hit"] is not None]
     ps = [r["prediction"]["probabilities"]["upside_probability"] for r in winners]
     ys = [int(r["outcome"]["hit"]) for r in winners]
@@ -88,8 +100,11 @@ def evaluate(dataset, *, generated_at, policy=EvaluationPolicy(), label_policy=L
     else:
         groups, split_exclusions = {"ALL": selected}, []
     excluded = json.loads(dataset.exclusions_json)
-    implementation_hash = digest({p.name: digest(p.read_text(encoding="utf-8"))
-        for p in sorted(Path(__file__).parent.glob("*.py"))})
+    source_hashes = {p.name: digest(p.read_text(encoding="utf-8"))
+        for p in sorted(Path(__file__).parent.glob("*.py"))}
+    source_hashes["backtesting/metrics.py"] = digest(
+        (Path(__file__).parents[1] / "backtesting" / "metrics.py").read_text(encoding="utf-8"))
+    implementation_hash = digest(source_hashes)
     report = {"schema_version": "forecast-calibration-report-v1.0", "generated_at": generated_at,
         "evaluation_implementation_hash": implementation_hash,
         "dataset_fingerprint": dataset.fingerprint, "dataset_identity": identity,

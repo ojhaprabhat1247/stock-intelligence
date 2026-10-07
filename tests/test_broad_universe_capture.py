@@ -29,6 +29,7 @@ from test_daily_bar_capture import AFTER_CLOSE, SESSION, Clock, FakeProvider, ro
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_BASELINE = "3fa9da4"
 CLOCK_FIX_BASELINE = "7207476"
+CLOCK_FIX_COMMIT = "9572ba7bda64413a4e1faa0064eda85c3763c255"
 SECRET = "SECRET-TOKEN-b20d"
 NEXT_OPEN = "2026-10-06T09:15:00+05:30"
 LATER = "2026-10-05T19:00:00+05:30"
@@ -350,7 +351,8 @@ def test_production_universe_never_queries_master_for_historical_replay():
 
 def test_clock_hotfix_touches_only_broad_runner_and_its_tests():
     paths = ["app", "scripts", "real_market_scan.py"]
-    changed = subprocess.check_output(["git", "diff", "--name-only", CLOCK_FIX_BASELINE, "--", *paths],
+    # Audit the frozen hotfix, rather than every later milestone on this branch.
+    changed = subprocess.check_output(["git", "diff", "--name-only", CLOCK_FIX_BASELINE, CLOCK_FIX_COMMIT, "--", *paths],
                                       cwd=ROOT).decode().split()
     assert set(changed) <= {"app/historical_data/broad_capture_runner.py"}, changed
 
@@ -886,8 +888,11 @@ def test_two_thousand_symbol_plan_and_resume_scale(root, capsys):
 # ---- Windows scheduler -------------------------------------------------------------------------------------------
 
 def test_fixed_list_schedule_is_byte_identical_to_master():
-    assert subprocess.check_output(["git", "show", f"{MASTER_BASELINE}:app/historical_data/capture_schedule.py"],
-                                   cwd=ROOT) == (ROOT / "app/historical_data/capture_schedule.py").read_bytes()
+    # Compare canonical Git bytes, accounting for configured checkout filters (CRLF on Windows).
+    path = "app/historical_data/capture_schedule.py"
+    baseline = subprocess.check_output(["git", "rev-parse", f"{MASTER_BASELINE}:{path}"], cwd=ROOT).strip()
+    current = subprocess.check_output(["git", "hash-object", f"--path={path}", path], cwd=ROOT).strip()
+    assert current == baseline
     assert all("-BroadUniverse" not in t["arguments"] for t in capture_schedule.task_definitions(WINDOWS_REPO))
 
 

@@ -1,9 +1,21 @@
 """Binary one-vs-rest reliability; reuse the existing multiclass evaluator elsewhere."""
 from math import fsum, isfinite, log, sqrt
+from bisect import bisect_right
+from functools import lru_cache
 from statistics import mean, pvariance
 
 from app.backtesting.metrics import ratio
 from .policy import EvaluationPolicy
+
+
+@lru_cache(maxsize=32)
+def _bin_edges(count):
+    return tuple(i / count for i in range(count + 1))
+
+
+def probability_bin(probability, count):
+    """Route against published edges; int(.58 * 100) incorrectly yields 57."""
+    return min(count - 1, bisect_right(_bin_edges(count), probability) - 1)
 
 
 def confusion(probabilities, outcomes, threshold):
@@ -35,7 +47,7 @@ def binary_metrics(probabilities, outcomes, *, policy=EvaluationPolicy(), baseli
     n = len(ps)
     bins = [[] for _ in range(policy.bins)]
     for p, y in zip(ps, ys):
-        bins[min(policy.bins - 1, int(p * policy.bins))].append((p, y))
+        bins[probability_bin(p, policy.bins)].append((p, y))
     buckets = []
     for index, values in enumerate(bins):
         size = len(values)

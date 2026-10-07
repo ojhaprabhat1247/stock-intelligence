@@ -2,7 +2,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
-from math import log
+from math import log, nextafter
 
 import pytest
 
@@ -125,6 +125,21 @@ def test_probability_boundaries_and_bucket_policy():
     assert [b["count"] for b in result["calibration_buckets"]] == [1, 1, 0, 0, 0, 0, 0, 0, 0, 2]
     assert result["calibration_buckets"][-1]["upper_inclusive"]
     assert len(binary_metrics([.5], [1], policy=EvaluationPolicy(bins=5))["calibration_buckets"]) == 5
+
+
+def test_configurable_decimal_boundary_routes_consistently_with_published_edges():
+    from app.backtesting.metrics import forecast_metrics
+    result = binary_metrics([.58, nextafter(.58, 0.), 1.], [1, 0, 1], policy=EvaluationPolicy(bins=100))
+    assert result["calibration_buckets"][57]["count"] == 1
+    assert result["calibration_buckets"][58]["count"] == 1
+    assert result["calibration_buckets"][99]["count"] == 1
+    row = {"prediction": {"probabilities": dict(upside_probability=.58, neutral_probability=.21, downside_probability=.21)},
+           "outcome": {"status": "AVAILABLE", "realized_class": "UPSIDE"}}
+    reused = report(dataset([observation(probability=.58)]), policy=EvaluationPolicy(bins=100),
+                    horizon="short_term")["horizons"]["short_term"]["splits"]["ALL"]["RAW_HEURISTIC_PRIOR"]["multiclass"]
+    assert reused["brier_score_sum_over_classes"] == pytest.approx(forecast_metrics([row])["brier_score_sum_over_classes"])
+    assert reused["calibration_buckets"]["UPSIDE"][58]["count"] == 1
+    assert reused["top_label_calibration_buckets"][58]["count"] == 1
 
 
 @pytest.mark.parametrize("value", [-.01, 1.01, float("nan"), float("inf"), True, None, "0.5"])
