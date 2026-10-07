@@ -1,7 +1,17 @@
 # Forecast Evaluation & Calibration Infrastructure V1
 
-Baseline: `3fa9da41724d286f08baad96c7cdc5e1d5294175` (`master`).
-Branch: `codex/forecast-evaluation-calibration-v1`. Evaluation infrastructure only.
+Originally inspected baseline: `3fa9da41724d286f08baad96c7cdc5e1d5294175`.
+Final upstream/review base: `6594418f17baabc09f2c4290eeb1717e50702811` (`master`, including PR #8).
+Working/review branch: `codex/forecast-evaluation-calibration-v1`.
+Current branch incorporates that master through merge commit
+`3464099e6b5791ed78fec00bd4e343bd01b1fdea`, supplied before final validation.
+Committed implementation: `dce29623a473aca37e21d00ffb7fb0117b26ea21`.
+It records the exact application/test contents used in the final successful suites;
+the following report/artifact commit changes metadata only.
+This remains the original evaluation infrastructure milestone. The diff against
+the final base adds 11 evaluation/test/report/artifact files and adjusts two assertions
+in the existing broad-capture test file; upstream capture
+changes belong to master and are outside this milestone. This task does not merge its PR.
 
 ## Architecture and boundaries
 
@@ -9,7 +19,11 @@ Branch: `codex/forecast-evaluation-calibration-v1`. Evaluation infrastructure on
 artifacts. It imports the existing multiclass metrics, canonical serialization,
 hashing, trading-session label helpers, `TimeSplit`, `WalkForwardFold`, and fold
 validation. It does not implement another replay/backtesting engine. No production
-engine imports this package. Only new evaluator files, tests and this report change.
+engine imports this package. Changes are confined to the new evaluator files,
+tests and reports; existing backtesting metrics remain unchanged. No capture production
+code changes. The existing capture test guards now audit the frozen PR #8 hotfix
+range and compare canonical Git content instead of LF Git bytes against a CRLF
+Windows checkout. They continue to enforce the original production boundaries.
 
 | Module | Responsibility |
 | --- | --- |
@@ -68,7 +82,8 @@ Content hashes provide audit integrity, not proof that a provider attestation is
 ## Metrics and interpretation
 
 Existing multiclass Brier (sum over classes, range 0–2), log loss, accuracy,
-confusion matrix, classwise/top-label ECE and sharpness remain reused. Binary
+confusion matrix and sharpness remain reused. Classwise/top-label ECE and curves
+use the new report's shared binary reliability calculation. Binary
 one-vs-rest reports add Brier (range 0–1), two-sided clipped log loss, ECE, MCE,
 positive rate, mean probability, observed frequency, probability standard deviation
 and mean Bernoulli entropy in nats. Endpoint probabilities 0 and 1 are valid;
@@ -101,6 +116,13 @@ signed gap `observed - predicted` and sample state. Positive gaps indicate
 underprediction; negative gaps indicate overprediction. Empty values are null.
 ECE weights absolute gaps by count; MCE is the maximum occupied-bin gap. Bins are
 never silently merged, and neither metric certifies calibration.
+All curves in the new report, including multiclass classwise/top-label curves,
+come from the new binary reliability calculation using the same published bin
+edges and binary search. Multiclass Brier/log loss/confusion/accuracy/sharpness
+continue to reuse the existing backtesting implementation unchanged. This avoids multiplication rounding
+misrouting configured boundaries (for example `int(.58 * 100) == 57`). Exact .58
+belongs to bin 58 with 100 bins; its immediately smaller floating value belongs
+to bin 57. This changes evaluation bucket routing only, not any production score.
 
 Default observation-count states are configurable through `EvaluationPolicy`:
 
@@ -178,7 +200,7 @@ content/source versions, observation cutoff, label/target policy, accepted rows,
 exclusions and source run identity. Reports retain dataset/result fingerprints,
 forecast versions, label/evaluation policy, split/fold identity, sample counts,
 horizons, calibration configuration, warnings, generation timestamp and evaluator
-source hash. Generation time is excluded from result fingerprints. Explicit
+source hash, including the shared backtesting metrics dependency. Generation time is excluded from result fingerprints. Explicit
 `--generated-at` makes repeated reports byte-identical; default generation uses UTC.
 Outcome/secret keys are rejected from caller-supplied source metadata.
 
@@ -212,12 +234,16 @@ fallback is used to manufacture metrics. Synthetic tests establish implementatio
 correctness only. Neither this milestone nor a fitted research artifact establishes
 predictive success, trading returns or safe production calibration.
 
-`forecast_evaluation_real_validation.json` records the 6 October 2026 offline check:
+`forecast_evaluation_real_validation.json` records the 7 October 2026 offline check:
 RELIANCE and TCS each requested at 1 and 5 October, 16:00 IST. Four requests, four
 `NO_BARS_AVAILABLE_AS_OF` failures, zero snapshots, zero labels, INSUFFICIENT_DATA.
 Archive readiness at the check time showed recent VERIFIED_POINT_IN_TIME bars,
 but they were unavailable at the requested earlier times; historical sector and
 fundamental channels were unavailable. No providers or capture operations ran.
+The refreshed artifact was generated at `2026-10-07T22:04:42.582465+05:30`,
+from run `forecast-evaluation-real-final-v4` at the committed implementation above.
+Its app source hash is `0d7b255965be58ed57e92b62be0ec6347805dd4eca37b30faecee0f2e9215670`
+and evaluator implementation hash is `eb9ab991fd81bce8c4d8ba6085ad8c108d0cd7dfbe40e8bcde01d8435b2019b3`.
 The artifact explicitly omits empty slice metrics while retaining every global
 calibration bucket and all audit fields. This is a two-symbol coverage check, not a
 claim about every symbol or future archive availability.
@@ -237,29 +263,49 @@ The bundled Python 3.12 runtime was used only for standard-library artifact task
 
 | Requested validation | Result |
 | --- | --- |
-| New evaluation/calibration tests | 54 passed |
+| New evaluation/calibration tests | 55 passed |
 | Forecast engine/math/integration | 140 passed |
 | Backtesting replay/evaluation | 69 passed |
 | Discovery (all seven existing discovery test files) | 42 passed |
 | Technical V2 plus technical integration | 82 passed |
 | Valuation | 131 passed |
-| Fundamentals engine/provider/normalizer/metrics/evidence | 39 passed |
-| Historical archive/membership/sector/corporate-action/capture suites | 425 passed, 1 skipped |
-| Full pytest | 2,117 passed, 1 skipped (671.37 seconds) |
+| Fundamentals, including cashflow/growth/operating-proxy regressions | 50 passed |
+| Historical archive/membership/sector/corporate-action/capture, including broad capture | 522 passed, 2 skipped |
+| Required regression groups combined | 1,091 passed, 2 skipped; zero failures/errors |
+| Full pytest on current branch including PR #8 | 2,215 passed, 2 skipped; zero failures/errors |
 | `python -m compileall app -q` | Passed |
 | `git diff --check` | Passed |
-| Staged diff scope | Only 11 new evaluation/test/report/artifact files; no existing production/capture file changed |
+| Diff scope | 11 new evaluation/test/report/artifact files and one existing test file; no existing production/backtesting/capture file changed |
 | Pyflakes on changed Python files | Unavailable: module not installed |
 
-Core command: `python -m pytest` with `test_forecast_evaluation_calibration.py`,
-all three forecast files, and both backtesting files: **263 passed**.
-Domain command: all Discovery files; all five `test_technical_v2_*` files plus
-`test_technical_integration.py`; all three Valuation files; five Fundamental files;
-and the six historical/capture files: **719 passed, 1 skipped**. Both use
-`-q --tb=short` with JUnit summaries for exact per-file counts. Full suite uses
-`python -m pytest -q --tb=short`. Existing skips are reported, not counted as passes.
-The full suite additionally covers Decision, remaining Fundamentals/Technical
-integration and all other production regressions.
+Final regression selection includes all `test_forecast_*`, `test_backtesting_*`,
+`test_discovery_*`, `test_technical_v2_*`, `test_valuation*`, `test_fundamental_*`,
+and `test_historical_*` files, plus technical integration, cashflow, growth,
+operating proxy, corporate-action reconciliation, daily capture, capture operations
+and broad-universe capture tests. Exact counts come from JUnit summaries.
+Full suite command: `python -m pytest -q --tb=short` on the actual current branch
+containing master `6594418`, not the superseded isolated checkout. Both final runs
+use the repository's working Python environment and test all production regressions.
+
+All final results above are from the current merged branch, including the new
+report's bin-boundary correction. Earlier runs and the cancelled temporary-checkout run
+were superseded and are not used as final validation. Capture tests incorporate
+upstream PR #8. Two existing test-only guards required correction for later milestones
+and Windows checkout filters; no capture production code was edited. The first full
+and regression runs each failed those two assertions; their replacement final runs
+include the corrected assertions and are the reported final validation. The two skips
+are PowerShell wrapper tests requiring a POSIX host; this validation ran on Windows.
+
+Final commands and machine-readable evidence:
+
+- `python -m pytest tests/test_forecast_evaluation_calibration.py -q --tb=short --junitxml=.pytest_cache/evaluation-final-new.xml`: 55 passed in 69.14 seconds.
+- Required regression selection with `pytest -q --tb=short --junitxml=.pytest_cache/evaluation-final-regressions.xml`: 1,091 passed, 2 skipped in 385.98 seconds (38 files).
+- `python -m pytest -q --tb=short --junitxml=.pytest_cache/evaluation-current-full.xml`: 2,215 passed, 2 skipped in 427.54 seconds (2,217 collected).
+- Offline CLI smoke on the completed strict real run: succeeded, 0/4 replay coverage, four `NO_BARS_AVAILABLE_AS_OF` failures, INSUFFICIENT_DATA.
+
+Group counts overlap the full suite and must not be added to it. No application or
+test changes were made after the final successful suites; subsequent commits only
+record the tested code and refresh report/artifact metadata.
 
 ## PR safety answers
 
