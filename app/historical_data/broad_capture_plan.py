@@ -27,7 +27,7 @@ from .store import ArchiveCorruptionError, atomic_write
 
 PLAN_SCHEMA_VERSION = "broad-capture-plan-v1.0"
 CHECKPOINT_SCHEMA_VERSION = "broad-capture-checkpoint-v1.0"
-CAPTURE_ELIGIBILITY_VERSION = "broad-capture-eligibility-v1.1"
+CAPTURE_ELIGIBILITY_VERSION = "broad-capture-eligibility-v1.2"
 CAPTURE_POLICY_VERSION = f"{CAPTURE_SCHEMA_VERSION}:{VERIFICATION_BASIS}"
 UNIVERSE_LABELS = ("CURRENT_OPERATIONAL_CAPTURE_UNIVERSE", "NOT_SURVIVORSHIP_FREE_EVIDENCE")
 UNIVERSE_SOURCE = "ANGEL_INSTRUMENT_MASTER"
@@ -97,7 +97,12 @@ def capture_universe(snapshot):
     for item in snapshot.instruments:
         symbol = item.symbol.strip().upper()
         reason = None
-        if symbol.startswith("^") or not SYMBOL_PATTERN.fullmatch(symbol):
+        # NSE documents the NSETEST suffix as the marker for its internal dummy
+        # securities. Keep this in broad capture so the shared fixed-list path
+        # and general universe selection policy are unaffected.
+        if item.exchange.strip().upper() == "NSE" and symbol.endswith("NSETEST"):
+            reason = "TEST_INSTRUMENT"
+        elif symbol.startswith("^") or not SYMBOL_PATTERN.fullmatch(symbol):
             reason = "CAPTURE_SYMBOL_PATTERN_UNSUPPORTED"
         elif (item.exchange != "NSE" or (item.series or "").upper() != "EQ" or item.metadata.get("expiry")
               or not item.token or item.trading_symbol.upper() != symbol + "-EQ"):

@@ -70,8 +70,10 @@ def broad_capture_status(root, *, exchange="NSE", now=None, lookback=10, missing
     if not planned:
         report.update(status="NO_HISTORY", sessions=[], missed_sessions=[])
         return report
+    min_date = date.fromisoformat(session_date) if session_date else date.fromisoformat(min(planned))
+    effective_lookback = max(lookback, (latest - min_date).days + 5) if session_date else lookback
     sessions = []
-    for day in recent_sessions(exchange, latest, date.fromisoformat(min(planned)), lookback):
+    for day in recent_sessions(exchange, latest, min_date, effective_lookback):
         key = day.isoformat()
         window, _ = session_window(day, exchange, now)
         detail = planned.get(key)
@@ -160,13 +162,14 @@ def main(argv=None):
     parser.add_argument("--exchange", default="NSE")
     parser.add_argument("--lookback", type=int, default=10)
     parser.add_argument("--session-date")
+    parser.add_argument("--now", help="Simulated current time ISO format for deterministic evaluation")
     parser.add_argument("--missing-sample", type=int, default=20)
     parser.add_argument("--output-missing", help="Write the selected session's missing symbols to FILE")
     parser.add_argument("--format", choices=("json", "text"), default="json")
     args = parser.parse_args(argv)
     report = broad_capture_status(args.archive_root, exchange=args.exchange.strip().upper(),
                                   lookback=max(1, args.lookback), missing_sample=min(max(0, args.missing_sample), 1000),
-                                  session_date=args.session_date)
+                                  session_date=args.session_date, now=args.now)
     missing = report.pop("missing_symbols_all", [])
     if args.output_missing and report.get("latest_session"):
         report["missing_file"] = write_missing(args.output_missing, missing)
