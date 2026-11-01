@@ -202,6 +202,32 @@ def test_universe_reuses_production_eligibility_and_counts_exclusions():
             "NON_EQ_SERIES", "CONFLICTING_INSTRUMENT_IDENTITY"} <= set(universe.excluded)
 
 
+def test_nse_documented_dummy_suffix_is_excluded_deterministically_from_plans():
+    test_symbols = ("011NSETEST", "021NSETEST", "031NSETEST", "041NSETEST", "051NSETEST")
+    real_symbols = ("INFY", "RELIANCE", "TCS")
+    rows = [master_row(symbol, 2000 + i) for i, symbol in enumerate(real_symbols)]
+    rows += [master_row(symbol, 3000 + i) for i, symbol in enumerate(test_symbols)]
+    request = bp.plan_request(exchange="NSE", session_date=SESSION, provider="ANGEL_ONE", benchmarks=("^NSEI",),
+                              batch_size=2, limit=None, settlement_minutes=60)
+
+    plans = []
+    for ordered_rows in (rows, list(reversed(rows))):
+        snapshot = Sources(extra_rows=ordered_rows).universe(Clock(AFTER_CLOSE))
+        universe = bp.capture_universe(snapshot)
+        plan = bp.build_plan(request, universe, session_close=utc("2026-10-05T15:30:00+05:30"),
+                             capture_window_closes_at=utc(NEXT_OPEN), created_at=utc(AFTER_CLOSE))
+        assert universe.symbols == tuple(sorted(real_symbols))
+        assert universe.excluded["TEST_INSTRUMENT"] == len(test_symbols)
+        assert all(symbol not in plan.symbols for symbol in test_symbols)
+        assert all(symbol not in batch for batch in plan.batches for symbol in test_symbols)
+        assert plan.eligible_count == len(real_symbols)
+        plans.append(plan)
+
+    assert plans[0].universe_hash == plans[1].universe_hash
+    assert plans[0].symbols_hash == plans[1].symbols_hash
+    assert plans[0].plan_hash == plans[1].plan_hash
+
+
 def test_capture_eligibility_never_guesses_unkeyable_or_ambiguous_instruments():
     now = utc(AFTER_CLOSE)
 
@@ -840,7 +866,7 @@ def test_missing_symbols_export_is_deterministic(root, capsys, tmp_path):
                     "--output-missing", str(target), start="2026-10-05T18:00:00+05:30")
     assert target.read_bytes() == first
     other = tmp_path / "status-missing.txt"
-    assert bs.main(["--archive-root", str(root), "--output-missing", str(other)]) in {0, 1}
+    assert bs.main(["--archive-root", str(root), "--now", "2026-10-05T18:00:00+05:30", "--output-missing", str(other)]) in {0, 1}
     capsys.readouterr()
     assert other.read_bytes() == first
 
@@ -856,7 +882,7 @@ def test_status_healthy_after_complete_session_and_text_format(root, capsys):
     assert report["status"] == "HEALTHY" and session["state"] == "COMPLETE"
     assert (session["captured_count"], session["expected_universe_count"], session["missing_count"]) == (4, 4, 0)
     assert report["lock"]["state"] == "FREE" and report["universe_kind"].startswith("CURRENT_OPERATIONAL")
-    code = bs.main(["--archive-root", str(root), "--format", "text"])
+    code = bs.main(["--archive-root", str(root), "--now", "2026-10-05T18:00:00+05:30", "--format", "text"])
     text = capsys.readouterr().out
     assert "captured 4/4 (100.0%)" in text and "status:" in text and code in {0, 1}
 
