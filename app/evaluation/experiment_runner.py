@@ -204,7 +204,7 @@ def evaluate_single_experiment(
     validation_method = experiment_raw.get("validation_method", "TIME_ORDERED_OUT_OF_SAMPLE")
 
     # 1. Partition dataset rows using existing purged TimeSplit contract
-    all_rows = dataset.rows()
+    all_rows = dataset.rows() if hasattr(dataset, "rows") else dataset
     horizon_rows = [r for r in all_rows if r.get("horizon") == horizon]
     groups, exclusions = partition(horizon_rows, split)
 

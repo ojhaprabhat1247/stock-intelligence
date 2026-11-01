@@ -218,7 +218,7 @@ def audit_archive_sequence(
     else:
         target_symbols = []
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = as_of.isoformat() if as_of else datetime.now(timezone.utc).isoformat()
     symbol_reports: dict[str, Any] = {}
     ready_count = 0
     gaps_count = 0
