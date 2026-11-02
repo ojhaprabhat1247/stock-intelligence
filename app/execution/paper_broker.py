@@ -127,6 +127,51 @@ class PaperBroker:
         self._persist_portfolio()
         return filled_orders
 
+    def execute_emergency_exit(
+        self,
+        symbol: str,
+        exit_price: float,
+        reason: str = "EMERGENCY_TRIGGER",
+    ) -> Optional[ExecutionOrder]:
+        """Directly executes an immediate intraday market exit for capital protection."""
+        if symbol not in self.portfolio.positions:
+            return None
+
+        pos = self.portfolio.positions[symbol]
+        exec_price = self.cost_model.compute_execution_price(exit_price, "SELL")
+        costs = self.cost_model.calculate_costs(exit_price, pos.quantity, "SELL")
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+
+        self.portfolio.close_position(
+            symbol=symbol,
+            exit_price=exec_price,
+            exit_time=now_dt,
+            exit_costs=costs.total_friction,
+            exit_reason=reason,
+        )
+
+        order = ExecutionOrder(
+            order_id=f"EMERGENCY-{symbol}-{int(now_dt.timestamp())}",
+            symbol=symbol,
+            side=OrderSide.SELL,
+            order_type=OrderType.LIMIT,
+            quantity=pos.quantity,
+            idempotency_key=f"{symbol}:EMERGENCY:{int(now_dt.timestamp())}",
+            staged_at=now_iso,
+            submitted_at=now_iso,
+            filled_at=now_iso,
+            limit_price=exit_price,
+            fill_price=exec_price,
+            filled_quantity=pos.quantity,
+            fees_paid=costs.total_friction,
+            status=OrderStatus.FILLED,
+        )
+        self.orders.append(order)
+        self._persist_orders()
+        self._persist_portfolio()
+        return order
+
     def _persist_orders(self) -> None:
         try:
             self.storage_dir.mkdir(parents=True, exist_ok=True)
