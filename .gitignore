@@ -27,6 +27,8 @@ config/local/
 
 # Forward-captured archive data (local)
 storage/historical_archive/
+storage/alerts/
+storage/paper_broker/
 
 # Local capture configuration and operational logs
 config/capture_symbols.txt

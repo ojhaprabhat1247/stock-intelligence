@@ -106,5 +106,20 @@ def test_dashboard_server_http_and_rest_endpoints():
             assert "metrics" in s_data
             assert "sharpe_ratio" in s_data["metrics"]
 
+        # 6. GET /api/supervisor/status
+        with urllib.request.urlopen(f"{base_url}/api/supervisor/status", timeout=5) as resp:
+            assert resp.status == 200
+            sup_data = json.loads(resp.read().decode("utf-8"))
+            assert "current_phase" in sup_data
+            assert "surveillance_ticks" in sup_data
+
+        # 7. POST /api/supervisor/step
+        step_req = urllib.request.Request(f"{base_url}/api/supervisor/step", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(step_req, timeout=5) as resp:
+            assert resp.status == 200
+            step_data = json.loads(resp.read().decode("utf-8"))
+            assert step_data["status"] == "SUCCESS"
+            assert "event" in step_data
+
     finally:
         server.stop()
