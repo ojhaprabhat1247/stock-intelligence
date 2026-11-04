@@ -109,6 +109,42 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             </div>
         </div>
 
+        <!-- Autonomous Supervisor Daemon Card -->
+        <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
+            <div class="flex justify-between items-center">
+                <div>
+                    <h2 class="text-base font-semibold text-white">Autonomous Supervisor Engine (5-Phase Daemon)</h2>
+                    <p class="text-xs text-gray-400">Automated pre-market staging, open execution, intraday surveillance & settlement</p>
+                </div>
+                <span id="sup-phase-badge" class="bg-indigo-900/60 text-indigo-300 text-xs px-3 py-1 rounded-full border border-indigo-700/50 font-mono font-bold">
+                    OFF_MARKET_IDLE
+                </span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div class="bg-gray-800/60 p-3 rounded-lg border border-gray-800">
+                    <span class="text-gray-400 block">Surveillance Ticks</span>
+                    <span id="sup-ticks" class="text-sm font-bold text-white mt-1">0</span>
+                </div>
+                <div class="bg-gray-800/60 p-3 rounded-lg border border-gray-800">
+                    <span class="text-gray-400 block">Emergency Exits</span>
+                    <span id="sup-exits" class="text-sm font-bold text-emerald-400 mt-1">0</span>
+                </div>
+                <div class="bg-gray-800/60 p-3 rounded-lg border border-gray-800">
+                    <span class="text-gray-400 block">Morning Orders</span>
+                    <span id="sup-morning" class="text-sm font-bold text-white mt-1">PENDING</span>
+                </div>
+                <div class="bg-gray-800/60 p-3 rounded-lg border border-gray-800">
+                    <span class="text-gray-400 block">Settlement Status</span>
+                    <span id="sup-settle" class="text-sm font-bold text-white mt-1">PENDING</span>
+                </div>
+            </div>
+            <div class="flex space-x-3">
+                <button onclick="stepSupervisor()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center justify-center space-x-2">
+                    <span>⚡ Step Supervisor Tick</span>
+                </button>
+            </div>
+        </div>
+
         <!-- Staged Morning Orders Table -->
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
             <div class="flex justify-between items-center">
@@ -194,6 +230,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 document.getElementById('stat-cash').innerText = 'INR ' + (data.portfolio?.cash || 1000000).toLocaleString('en-IN', { minimumFractionDigits: 2 });
                 document.getElementById('stat-positions').innerText = data.portfolio?.positions_count || 0;
                 document.getElementById('stat-sessions').innerText = 'Next Session: ' + (data.next_session || '2026-11-03');
+
+                if (data.supervisor) {
+                    document.getElementById('sup-phase-badge').innerText = data.supervisor.current_phase || 'OFF_MARKET_IDLE';
+                    document.getElementById('sup-ticks').innerText = data.supervisor.surveillance_ticks || 0;
+                    document.getElementById('sup-exits').innerText = data.supervisor.emergency_exits_count || 0;
+                    document.getElementById('sup-morning').innerText = data.supervisor.morning_orders_executed_today ? 'EXECUTED' : 'PENDING';
+                    document.getElementById('sup-settle').innerText = data.supervisor.daily_settlement_run_today ? 'COMPLETED' : 'PENDING';
+                }
 
                 // Render Staged Orders
                 const tbody = document.getElementById('staged-orders-tbody');
@@ -320,6 +364,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 showToast('Simulation finished!');
             } catch (e) {
                 showToast('Simulation failed', true);
+            }
+        }
+
+        async function stepSupervisor() {
+            try {
+                const res = await fetch('/api/supervisor/step', { method: 'POST' });
+                const data = await res.json();
+                showToast(`Supervisor: ${data.event ? data.event.action_taken : 'Stepped'}`);
+                refreshDashboard();
+            } catch (e) {
+                showToast('Supervisor step failed', true);
             }
         }
 

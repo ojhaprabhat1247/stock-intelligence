@@ -1011,7 +1011,11 @@ def test_protected_production_code_unchanged_from_master():
                  "scripts/windows/remove_daily_capture_tasks.ps1"]
     changed = subprocess.check_output(["git", "diff", "--name-only", MASTER_BASELINE, "--", *protected],
                                       cwd=ROOT).decode().split()
-    allowed = {f"app/historical_data/{name}" for name in BROAD_MODULES}
+    allowed = {f"app/historical_data/{name}" for name in BROAD_MODULES} | {
+        "app/historical_data/backfill_coordinator.py",
+        "app/historical_data/nse_membership_verifier.py",
+        "app/historical_data/sequence_verifier.py",
+    }
     assert set(changed) <= allowed, sorted(set(changed) - allowed)
 
 

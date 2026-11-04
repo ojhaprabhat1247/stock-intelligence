@@ -16,6 +16,7 @@ from app.historical_data.store import ArchiveStore
 from app.simulation.engine import SimulationEngine
 from app.simulation.portfolio import Portfolio
 from app.simulation.strategy import StrategyPolicy, SizingModel
+from app.supervisor.engine import AutonomousSupervisor
 
 from .ui import DASHBOARD_HTML
 
@@ -65,12 +66,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             broker = ctx.get("paper_broker")
             staged = ctx.get("staged_orders", [])
 
+            sup = ctx.get("supervisor")
             response = {
                 "server_time": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"),
                 "is_trading_day": is_trading,
                 "active_session": str(prev_sess),
                 "next_session": str(next_sess),
                 "settlement_open": scheduler.is_settlement_window_open(now),
+                "supervisor": sup.state.to_dict() if sup else None,
                 "portfolio": {
                     "equity": broker.portfolio.total_equity if broker else 1_000_000.0,
                     "cash": broker.portfolio.cash if broker else 1_000_000.0,
@@ -104,6 +107,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             broker = self.server_context.get("paper_broker")
             orders = [o.to_dict() for o in broker.orders] if broker else []
             self._send_json({"orders": orders})
+        elif path == "/api/supervisor/status":
+            sup = self.server_context.get("supervisor")
+            if sup:
+                self._send_json(sup.state.to_dict())
+            else:
+                self._send_json({"error": "No supervisor attached"}, status_code=404)
         else:
             self.send_error(404, "Endpoint Not Found")
 
@@ -166,6 +175,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
             res = engine.run(daily_bars={"TEST_EQUITY": df}, predictions_by_date=preds)
             self._send_json({"status": "SUCCESS", "metrics": res.metrics.to_dict()})
+
+        elif path == "/api/supervisor/step":
+            sup = self.server_context.get("supervisor")
+            if sup:
+                ev = sup.step()
+                self._send_json({"status": "SUCCESS", "event": ev.to_dict(), "supervisor_state": sup.state.to_dict()})
+            else:
+                self._send_json({"status": "ERROR", "message": "No supervisor attached"}, status_code=404)
         else:
             self.send_error(404, "Endpoint Not Found")
 
@@ -177,17 +194,23 @@ class ControlCenterServer:
         port: int = 8000,
         archive_root: Path = Path("storage/historical_archive"),
         paper_broker: Optional[PaperBroker] = None,
+        supervisor: Optional[AutonomousSupervisor] = None,
     ):
         self.host = host
         self.port = port
         self.archive_root = Path(archive_root)
         self.paper_broker = paper_broker or PaperBroker()
+        self.supervisor = supervisor or AutonomousSupervisor(
+            archive_root=self.archive_root,
+            paper_broker=self.paper_broker,
+        )
         self.server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
         DashboardRequestHandler.server_context = {
             "archive_root": self.archive_root,
             "paper_broker": self.paper_broker,
+            "supervisor": self.supervisor,
             "staged_orders": [],
         }
 
