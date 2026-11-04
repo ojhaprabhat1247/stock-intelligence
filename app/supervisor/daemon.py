@@ -8,6 +8,7 @@ import sys
 import time
 from typing import Callable, Optional
 
+from app.execution.kill_switch import EmergencyKillSwitch
 from .engine import AutonomousSupervisor
 from .state import SupervisorPhase, SupervisorEvent
 
@@ -37,17 +38,16 @@ class AutonomousDaemonRunner:
         self.log_callback = log_callback or (lambda msg: print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"))
         self._running = False
         self._lock_acquired = False
+        self.kill_switch = EmergencyKillSwitch()
 
     def acquire_lock(self) -> None:
         """Acquires a single-instance process lockfile."""
         if self.pid_file.exists():
             try:
                 old_pid = int(self.pid_file.read_text().strip())
-                # Check if process is still running on Windows / POSIX
                 if self._is_process_alive(old_pid):
                     raise DaemonLockError(f"Another supervisor daemon is already running (PID: {old_pid}).")
             except (ValueError, OSError):
-                # Stale PID file
                 pass
 
         self.pid_file.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +68,6 @@ class AutonomousDaemonRunner:
         if pid == os.getpid():
             return True
         try:
-            # os.kill(pid, 0) checks if process exists without killing it
             os.kill(pid, 0)
             return True
         except OSError:
@@ -79,19 +78,11 @@ class AutonomousDaemonRunner:
         self._running = False
 
     def run(self, max_ticks: Optional[int] = None) -> int:
-        """Executes the continuous monitoring and dispatch loop.
-
-        Args:
-            max_ticks: Optional limit on the number of ticks to process before returning.
-
-        Returns:
-            0 on successful clean shutdown.
-        """
+        """Executes the continuous monitoring and dispatch loop."""
         self.acquire_lock()
         self._running = True
         ticks_processed = 0
 
-        # Register signal handlers if running in main thread
         try:
             signal.signal(signal.SIGINT, lambda s, f: self.stop())
             signal.signal(signal.SIGTERM, lambda s, f: self.stop())
@@ -102,6 +93,15 @@ class AutonomousDaemonRunner:
 
         try:
             while self._running:
+                # 1. Inspect Emergency Kill-Switch Failsafe
+                if self.kill_switch.is_halted():
+                    halt_info = self.kill_switch.get_halt_info()
+                    self.log_callback(
+                        f"[HALTED] Emergency Kill-Switch is active ({halt_info.get('reason')}). Operations suspended."
+                    )
+                    time.sleep(min(5.0, self.idle_interval_sec))
+                    continue
+
                 ev = self.supervisor.step()
                 ticks_processed += 1
 
@@ -118,7 +118,7 @@ class AutonomousDaemonRunner:
                 if ev.phase == SupervisorPhase.INTRADAY_SURVEILLANCE:
                     sleep_time = self.market_interval_sec
                 elif ev.phase in (SupervisorPhase.MARKET_OPEN_EXECUTION, SupervisorPhase.POST_MARKET_SETTLEMENT):
-                    sleep_time = 1.0  # Fast execution cycle
+                    sleep_time = 1.0
                 else:
                     sleep_time = self.idle_interval_sec
 

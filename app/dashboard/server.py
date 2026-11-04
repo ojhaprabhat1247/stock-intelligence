@@ -10,6 +10,7 @@ import urllib.parse
 from app.alerts.dispatcher import AlertDispatcher, AlertChannel
 from app.daily_pipeline.orchestrator import DailyPipelineConfig, DailyPipelineOrchestrator
 from app.daily_pipeline.scheduler import ExchangeScheduleManager
+from app.execution.kill_switch import EmergencyKillSwitch
 from app.execution.paper_broker import PaperBroker
 from app.historical_data.backfill_coordinator import HistoricalBackfillCoordinator, MockBackfillProvider
 from app.historical_data.store import ArchiveStore
@@ -65,14 +66,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
             broker = ctx.get("paper_broker")
             staged = ctx.get("staged_orders", [])
-
             sup = ctx.get("supervisor")
+            ks = EmergencyKillSwitch()
+
             response = {
                 "server_time": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"),
                 "is_trading_day": is_trading,
                 "active_session": str(prev_sess),
                 "next_session": str(next_sess),
                 "settlement_open": scheduler.is_settlement_window_open(now),
+                "is_emergency_halted": ks.is_halted(),
                 "supervisor": sup.state.to_dict() if sup else None,
                 "portfolio": {
                     "equity": broker.portfolio.total_equity if broker else 1_000_000.0,
@@ -113,6 +116,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(sup.state.to_dict())
             else:
                 self._send_json({"error": "No supervisor attached"}, status_code=404)
+        elif path == "/api/kill-switch/status":
+            ks = EmergencyKillSwitch()
+            self._send_json({"status": "SUCCESS", "is_halted": ks.is_halted(), "info": ks.get_halt_info()})
         else:
             self.send_error(404, "Endpoint Not Found")
 
@@ -164,7 +170,6 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             )
             engine = SimulationEngine(policy=policy, initial_capital=1_000_000.0)
 
-            # Quick synthetic simulation
             import pandas as pd
             import numpy as np
             dates = pd.bdate_range("2026-01-01", periods=30)
@@ -284,6 +289,21 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "factor_attributions": result.digest.factor_attributions,
                 "archive_status": result.archive_status,
             })
+
+        elif path == "/api/kill-switch/execute":
+            reason = data.get("reason", "DASHBOARD_PANIC_KILL_SWITCH")
+            liquidate = bool(data.get("liquidate", True))
+            broker = self.server_context.get("paper_broker")
+            ks = EmergencyKillSwitch(paper_broker=broker)
+            stat = ks.execute_kill(reason=reason, liquidate_positions=liquidate)
+            self._send_json({"status": "SUCCESS", "kill_switch": stat.to_dict()})
+
+        elif path == "/api/kill-switch/reset":
+            reason = data.get("reason", "DASHBOARD_MANUAL_RESET")
+            ks = EmergencyKillSwitch()
+            ok = ks.reset_halt(reason=reason)
+            self._send_json({"status": "SUCCESS", "reset": ok})
+
         else:
             self.send_error(404, "Endpoint Not Found")
 

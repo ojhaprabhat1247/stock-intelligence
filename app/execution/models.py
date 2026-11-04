@@ -18,6 +18,7 @@ class OrderSide(str, Enum):
 
 
 class OrderType(str, Enum):
+    MARKET = "MARKET"
     MARKET_ON_OPEN = "MOO"
     LIMIT = "LIMIT"
     STOP_LOSS = "SL"

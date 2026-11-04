@@ -34,7 +34,14 @@ class AngelOneExecutionGateway:
         risk_config: Optional[PreTradeRiskConfig] = None,
         sandbox_mode: bool = True,
     ):
-        self.settings = settings
+        if settings is None and not sandbox_mode:
+            try:
+                self.settings = AngelOneSettings.from_env()
+            except Exception:
+                self.settings = None
+        else:
+            self.settings = settings
+
         self.client = client
         self.risk_gatekeeper = RiskGatekeeper(risk_config)
         self.sandbox_mode = sandbox_mode
@@ -51,22 +58,29 @@ class AngelOneExecutionGateway:
             self._authenticated = True
             return True
 
-        if not self.settings or not self.settings.is_configured:
-            logger.warning("Angel One settings not configured. Falling back to sandbox mode.")
+        if not self.settings:
+            try:
+                self.settings = AngelOneSettings.from_env()
+            except Exception:
+                self.settings = None
+
+        if not self.settings:
+            logger.warning("Angel One settings not configured in .env. Falling back to sandbox mode.")
             self.sandbox_mode = True
             self._authenticated = True
             return True
 
         try:
             from SmartApi import SmartConnect
-            self.client = SmartConnect(api_key=self.settings.api_key)
+            client = SmartConnect(api_key=self.settings.api_key)
             totp = pyotp.TOTP(self.settings.totp_secret).now()
-            session_data = self.client.generateSession(
-                clientCode=self.settings.client_code,
-                password=self.settings.password,
-                totp=totp,
+            session_data = client.generateSession(
+                self.settings.client_code,
+                self.settings.mpin,
+                totp,
             )
             if session_data and session_data.get("status"):
+                self.client = client
                 self._authenticated = True
                 return True
             else:
@@ -95,12 +109,24 @@ class AngelOneExecutionGateway:
             rms = self.client.rmsLimit()
             data = rms.get("data", {}) if rms else {}
             net_avail = float(data.get("net", 0.0))
+            utilized = float(data.get("utilizedAmount", 0.0))
+
+            # Query positions if available
+            pos_count = 0
+            try:
+                positions_resp = self.client.position()
+                if positions_resp and positions_resp.get("status"):
+                    pos_data = positions_resp.get("data") or []
+                    pos_count = len(pos_data)
+            except Exception:
+                pos_count = 0
+
             return BrokerAccountStanding(
                 client_id=self.settings.client_code,
                 available_margin=net_avail,
-                used_margin=float(data.get("utilizedAmount", 0.0)),
-                total_balance=net_avail + float(data.get("utilizedAmount", 0.0)),
-                open_positions_count=0,
+                used_margin=utilized,
+                total_balance=net_avail + utilized,
+                open_positions_count=pos_count,
                 is_live=True,
             )
         except Exception as e:
@@ -156,7 +182,7 @@ class AngelOneExecutionGateway:
                 "symboltoken": symbol_token,
                 "transactiontype": order.side.value,
                 "exchange": "NSE",
-                "ordertype": "MARKET" if order.order_type == OrderType.MARKET_ON_OPEN else "LIMIT",
+                "ordertype": "MARKET" if order.order_type in (OrderType.MARKET, OrderType.MARKET_ON_OPEN) else "LIMIT",
                 "producttype": "DELIVERY",
                 "duration": "DAY",
                 "price": str(order.limit_price or 0.0),
@@ -177,3 +203,34 @@ class AngelOneExecutionGateway:
 
         self.order_history.append(order)
         return order
+
+    def cancel_order(self, order_id: str, variety: str = "NORMAL") -> bool:
+        """Cancels an active order on Angel One SmartAPI or sandbox."""
+        if self.sandbox_mode or self.client is None:
+            for o in self.order_history:
+                if o.order_id == order_id and o.status in (OrderStatus.PENDING, OrderStatus.SUBMITTED):
+                    o.status = OrderStatus.CANCELLED
+                    return True
+            return False
+
+        try:
+            resp = self.client.cancelOrder(orderid=order_id, variety=variety)
+            if resp and resp.get("status"):
+                for o in self.order_history:
+                    if o.order_id == order_id:
+                        o.status = OrderStatus.CANCELLED
+                return True
+            return False
+        except Exception as e:
+            logger.error(f"Failed to cancel order {order_id} on Angel One: {e}")
+            return False
+
+    def cancel_all_orders(self) -> int:
+        """Cancels all active submitted and pending orders."""
+        cancelled = 0
+        for o in list(self.order_history):
+            if o.status in (OrderStatus.PENDING, OrderStatus.SUBMITTED):
+                ok = self.cancel_order(o.order_id)
+                if ok:
+                    cancelled += 1
+        return cancelled
