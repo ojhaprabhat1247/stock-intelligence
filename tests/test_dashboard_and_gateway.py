@@ -132,5 +132,15 @@ def test_dashboard_server_http_and_rest_endpoints(tmp_path):
             assert "weights" in opt_data["allocation"]
             assert opt_data["allocation"]["expected_sharpe_ratio"] > 0.0
 
+        # 9. POST /api/ensemble/evaluate
+        ens_payload = json.dumps({"symbols": ["INFY", "RELIANCE", "TCS"]}).encode("utf-8")
+        ens_req = urllib.request.Request(f"{base_url}/api/ensemble/evaluate", data=ens_payload, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(ens_req, timeout=10) as resp:
+            assert resp.status == 200
+            ens_data = json.loads(resp.read().decode("utf-8"))
+            assert ens_data["status"] == "SUCCESS"
+            assert "decisions" in ens_data
+            assert len(ens_data["decisions"]) == 3
+
     finally:
         server.stop()
