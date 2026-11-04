@@ -200,6 +200,42 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div id="sim-results" class="hidden p-4 rounded-lg bg-gray-800/70 border border-gray-700 text-sm"></div>
         </div>
 
+        <!-- Factor Portfolio Optimizer Lab -->
+        <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
+            <div class="flex justify-between items-center">
+                <div>
+                    <h2 class="text-base font-semibold text-white">Factor Portfolio Optimizer & Risk Budgeting</h2>
+                    <p class="text-xs text-gray-400">Mean-Variance Tangency, Minimum Variance, Risk Parity & Ledoit-Wolf Shrinkage</p>
+                </div>
+                <span class="bg-emerald-900/40 text-emerald-300 text-xs px-2.5 py-0.5 rounded-full border border-emerald-700/40 font-mono">Pure NumPy</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-gray-400">Allocation Model</label>
+                    <select id="opt-method" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
+                        <option value="MAX_SHARPE">Maximum Sharpe Ratio (Tangency)</option>
+                        <option value="MIN_VARIANCE">Global Minimum Variance</option>
+                        <option value="RISK_PARITY">Equal Risk Contribution (Risk Parity)</option>
+                        <option value="FRACTIONAL_KELLY">Half-Kelly Optimal Growth</option>
+                        <option value="INVERSE_VOLATILITY">Inverse Volatility Weighting</option>
+                        <option value="EQUAL_WEIGHT">Equal Weight (1/N)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-400">Total Portfolio Capital (INR)</label>
+                    <input id="opt-capital" type="number" step="50000" value="1000000" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-400">Cash Buffer (%)</label>
+                    <input id="opt-cash" type="number" step="1" value="5" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
+                </div>
+            </div>
+            <button onclick="runPortfolioOptimization()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2 rounded-lg text-sm transition-all shadow">
+                ⚖️ Compute Optimal Factor Allocation
+            </button>
+            <div id="opt-results" class="hidden p-4 rounded-lg bg-gray-800/70 border border-gray-700 text-sm space-y-2"></div>
+        </div>
+
     </div>
 
     <!-- Client-Side JavaScript Application Logic -->
@@ -375,6 +411,44 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 refreshDashboard();
             } catch (e) {
                 showToast('Supervisor step failed', true);
+            }
+        }
+
+        async function runPortfolioOptimization() {
+            const method = document.getElementById('opt-method').value;
+            const capital = parseFloat(document.getElementById('opt-capital').value);
+            const cashBuf = parseFloat(document.getElementById('opt-cash').value) / 100.0;
+
+            try {
+                const res = await fetch('/api/optimization/allocate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ method: method, capital: capital, cash_buffer: cashBuf })
+                });
+                const data = await res.json();
+                const alloc = data.allocation;
+                const div = document.getElementById('opt-results');
+
+                let weightsHtml = Object.entries(alloc.weights).map(([sym, w]) => 
+                    `<div class="flex justify-between py-1 border-b border-gray-700/50">
+                        <span class="font-bold text-white">${sym}:</span>
+                        <span class="font-mono text-emerald-400">${(w * 100).toFixed(2)}% (INR ${(w * capital).toLocaleString('en-IN')})</span>
+                    </div>`
+                ).join('');
+
+                div.innerHTML = `
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 text-xs">
+                        <div><b>Exp Return:</b> <span class="text-emerald-400 font-bold">${(alloc.expected_annual_return * 100).toFixed(2)}%</span></div>
+                        <div><b>Exp Volatility:</b> <span class="text-yellow-400 font-bold">${(alloc.expected_annual_volatility * 100).toFixed(2)}%</span></div>
+                        <div><b>Sharpe:</b> <span class="text-blue-400 font-bold">${alloc.expected_sharpe_ratio.toFixed(2)}</span></div>
+                        <div><b>Cash Buffer:</b> <span class="text-gray-300 font-bold">${(alloc.cash_weight * 100).toFixed(1)}%</span></div>
+                    </div>
+                    <div class="text-xs space-y-1">${weightsHtml}</div>
+                `;
+                div.classList.remove('hidden');
+                showToast('Factor allocation computed!');
+            } catch (e) {
+                showToast('Optimization failed', true);
             }
         }
 

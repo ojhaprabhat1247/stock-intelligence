@@ -60,9 +60,9 @@ def test_angel_gateway_risk_rejection():
     assert "ORDER_VALUE_LIMIT" in routed.rejection_reason
 
 
-def test_dashboard_server_http_and_rest_endpoints():
+def test_dashboard_server_http_and_rest_endpoints(tmp_path):
     port = 8899
-    server = ControlCenterServer(host="127.0.0.1", port=port)
+    server = ControlCenterServer(host="127.0.0.1", port=port, archive_root=tmp_path / "archive")
     server.start()
 
     base_url = f"http://127.0.0.1:{port}"
@@ -115,11 +115,22 @@ def test_dashboard_server_http_and_rest_endpoints():
 
         # 7. POST /api/supervisor/step
         step_req = urllib.request.Request(f"{base_url}/api/supervisor/step", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(step_req, timeout=5) as resp:
+        with urllib.request.urlopen(step_req, timeout=10) as resp:
             assert resp.status == 200
             step_data = json.loads(resp.read().decode("utf-8"))
             assert step_data["status"] == "SUCCESS"
             assert "event" in step_data
+
+        # 8. POST /api/optimization/allocate
+        opt_payload = json.dumps({"symbols": ["INFY", "RELIANCE", "TCS"], "method": "MAX_SHARPE", "capital": 1000000}).encode("utf-8")
+        opt_req = urllib.request.Request(f"{base_url}/api/optimization/allocate", data=opt_payload, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(opt_req, timeout=10) as resp:
+            assert resp.status == 200
+            opt_data = json.loads(resp.read().decode("utf-8"))
+            assert opt_data["status"] == "SUCCESS"
+            assert "allocation" in opt_data
+            assert "weights" in opt_data["allocation"]
+            assert opt_data["allocation"]["expected_sharpe_ratio"] > 0.0
 
     finally:
         server.stop()

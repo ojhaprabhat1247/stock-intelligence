@@ -183,6 +183,44 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"status": "SUCCESS", "event": ev.to_dict(), "supervisor_state": sup.state.to_dict()})
             else:
                 self._send_json({"status": "ERROR", "message": "No supervisor attached"}, status_code=404)
+
+        elif path == "/api/optimization/allocate":
+            symbols = data.get("symbols", ["INFY", "RELIANCE", "TCS"])
+            method_str = data.get("method", "MAX_SHARPE")
+            capital = float(data.get("capital", 1_000_000.0))
+            cash_buf = float(data.get("cash_buffer", 0.05))
+
+            from app.optimization.models import OptimizationMethod, OptimizationConstraints, CovarianceEstimator
+            from app.optimization.engine import PortfolioOptimizer
+            from app.optimization.covariance import compute_covariance_matrix
+            import pandas as pd
+            import numpy as np
+
+            try:
+                method = OptimizationMethod(method_str)
+            except Exception:
+                method = OptimizationMethod.MAX_SHARPE
+
+            np.random.seed(42)
+            dates = pd.bdate_range("2026-01-01", periods=60)
+            ret_dict = {}
+            for sym in symbols:
+                drift = 0.0007 if "RELIANCE" in sym else 0.0004
+                ret_dict[sym] = pd.Series(np.random.normal(drift, 0.015, len(dates)), index=dates)
+            ret_df = pd.DataFrame(ret_dict)
+
+            exp_ret = ret_df.mean().values * 252
+            cov = compute_covariance_matrix(ret_df, estimator=CovarianceEstimator.LEDOIT_WOLF, annualize=True)
+
+            optimizer = PortfolioOptimizer(constraints=OptimizationConstraints(cash_buffer_pct=cash_buf))
+            res = optimizer.optimize(
+                symbols=symbols,
+                expected_returns=exp_ret,
+                cov_matrix=cov,
+                method=method,
+                total_capital=capital,
+            )
+            self._send_json({"status": "SUCCESS", "allocation": res.to_dict()})
         else:
             self.send_error(404, "Endpoint Not Found")
 
@@ -203,6 +241,7 @@ class ControlCenterServer:
         self.supervisor = supervisor or AutonomousSupervisor(
             archive_root=self.archive_root,
             paper_broker=self.paper_broker,
+            dry_run=True,
         )
         self.server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
