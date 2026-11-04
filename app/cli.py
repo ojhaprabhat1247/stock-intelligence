@@ -7,6 +7,7 @@ import sys
 from typing import List, Optional
 
 from app.daily_pipeline.scheduler import ExchangeScheduleManager
+from app.execution.kill_switch import EmergencyKillSwitch
 from app.execution.paper_broker import PaperBroker
 from app.supervisor.engine import AutonomousSupervisor
 from app.supervisor.daemon import AutonomousDaemonRunner
@@ -69,13 +70,21 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
 
     # 8. gateway
     p_gw = subparsers.add_parser("gateway", help="Test Angel One SmartAPI authentication and RMS margins")
-    p_gw.add_argument("--sandbox", action="store_true", default=True)
+    p_gw.add_argument("--sandbox", action="store_true", default=False, help="Run in sandbox simulated mode")
+    p_gw.add_argument("--live", action="store_true", help="Connect to Live Angel One SmartAPI using .env credentials")
 
     # 9. ensemble
     p_ens = subparsers.add_parser("ensemble", help="Evaluate multi-horizon alpha signals with dynamic Bayesian regime weighting")
     p_ens.add_argument("--symbols", type=str, default="INFY,RELIANCE,TCS")
     p_ens.add_argument("--regime", type=str, default=None)
     p_ens.add_argument("--dry-run", action="store_true")
+
+    # 10. kill-switch
+    p_ks = subparsers.add_parser("kill-switch", help="Institutional emergency panic kill-switch")
+    p_ks.add_argument("--reason", type=str, default="MANUAL_PANIC_KILL_SWITCH", help="Reason for emergency shutdown")
+    p_ks.add_argument("--no-liquidate", action="store_true", help="Do not liquidate open positions, only cancel pending orders")
+    p_ks.add_argument("--reset", action="store_true", help="Reset and clear active emergency halt")
+    p_ks.add_argument("--status", action="store_true", help="Display current kill-switch status")
 
     args = parser.parse_args(args_list)
 
@@ -152,7 +161,8 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
 
     elif args.subcommand == "gateway":
         from app.execution.angel_gateway import AngelOneExecutionGateway
-        gw = AngelOneExecutionGateway(sandbox_mode=args.sandbox)
+        is_sandbox = not bool(args.live)
+        gw = AngelOneExecutionGateway(sandbox_mode=is_sandbox)
         ok = gw.authenticate()
         standing = gw.get_account_standing()
         print("=" * 65)
@@ -163,7 +173,7 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
         print(f"Available Margin: INR {standing.available_margin:,.2f}")
         print(f"Used Margin     : INR {standing.used_margin:,.2f}")
         print(f"Total Equity    : INR {standing.total_balance:,.2f}")
-        print(f"Live Connected  : {'YES' if standing.is_live else 'SANDBOX SIMULATED'}")
+        print(f"Live Connected  : {'YES (AUTHENTICATED WITH REAL BROKER)' if standing.is_live else 'SANDBOX SIMULATED'}")
         print("=" * 65)
         return 0 if ok else 1
 
@@ -175,6 +185,40 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
         if args.dry_run:
             ens_args.append("--dry-run")
         return run_ensemble_cli(ens_args)
+
+    elif args.subcommand == "kill-switch":
+        ks = EmergencyKillSwitch()
+        if args.reset:
+            ok = ks.reset_halt(reason=args.reason)
+            print(f"[RESET] Emergency Kill-Switch cleared: {ok}")
+            return 0 if ok else 1
+        elif args.status:
+            info = ks.get_halt_info()
+            print("=" * 65)
+            print("EMERGENCY KILL-SWITCH STATUS")
+            print("=" * 65)
+            print(f"Is Halted    : {'YES (EMERGENCY HALT ENGAGED)' if ks.is_halted() else 'NO (NORMAL OPERATIONS)'}")
+            if ks.is_halted():
+                print(f"Halted At    : {info.get('halted_at')}")
+                print(f"Reason       : {info.get('reason')}")
+                print(f"Triggered By : {info.get('triggered_by')}")
+            print("=" * 65)
+            return 0
+        else:
+            stat = ks.execute_kill(
+                reason=args.reason,
+                liquidate_positions=not args.no_liquidate,
+            )
+            print("=" * 65)
+            print("EMERGENCY KILL-SWITCH EXECUTED!")
+            print("=" * 65)
+            print(f"Status              : HALTED")
+            print(f"Reason              : {stat.reason}")
+            print(f"Orders Cancelled    : {stat.cancelled_orders_count}")
+            print(f"Positions Liquidated: {stat.liquidated_positions_count}")
+            print(f"Audit Log           : {stat.audit_log_path}")
+            print("=" * 65)
+            return 0
 
     return 0
 
@@ -189,6 +233,7 @@ def _cmd_status(archive_root: Path) -> int:
     next_sess = scheduler.get_next_session(prev_sess)
     broker = PaperBroker()
     sup = AutonomousSupervisor(archive_root=archive_root, paper_broker=broker, dry_run=True)
+    ks = EmergencyKillSwitch()
 
     print("=" * 75)
     print("STOCK INTELLIGENCE ENTERPRISE OS - SYSTEM STANDING")
@@ -199,6 +244,7 @@ def _cmd_status(archive_root: Path) -> int:
     print(f"Active Session       : {prev_sess}")
     print(f"Next Trading Session : {next_sess}")
     print(f"Settlement Open      : {'YES' if scheduler.is_settlement_window_open(now_utc) else 'NO (Window 15:45 - 23:59 IST)'}")
+    print(f"Emergency Kill-Switch: {'HALTED (PROTECTIVE LOCK ACTIVE)' if ks.is_halted() else 'ARMED & OPERATIONAL'}")
     print("-" * 75)
     print("PORTFOLIO & CAPITAL ACCOUNTING:")
     print(f"Total Equity         : INR {broker.portfolio.total_equity:,.2f}")
