@@ -36,6 +36,7 @@ class SupervisorState:
     emergency_exits_count: int = 0
     active_positions_count: int = 0
     portfolio_equity: float = 1_000_000.0
+    market_regime: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

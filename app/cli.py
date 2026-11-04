@@ -39,9 +39,14 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
     # 4. pipeline
     p_pipe = subparsers.add_parser("pipeline", help="Run 15:45 IST daily operational staging and alert pipeline")
     p_pipe.add_argument("--archive", type=Path, default=Path("storage/historical_archive"))
+    p_pipe.add_argument("--symbols", type=str, default="INFY,RELIANCE,TCS", help="Symbols to evaluate")
     p_pipe.add_argument("--dry-run", action="store_true")
     p_pipe.add_argument("--print-markdown", action="store_true")
     p_pipe.add_argument("--check-schedule", action="store_true")
+    p_pipe.add_argument("--no-ensemble", action="store_true", help="Disable alpha signal ensemble")
+    p_pipe.add_argument("--no-optimizer", action="store_true", help="Disable institutional portfolio optimizer")
+    p_pipe.add_argument("--optimizer-method", type=str, default="MAX_SHARPE", help="Optimization method")
+    p_pipe.add_argument("--regime", type=str, default=None, help="Explicit market regime override")
 
     # 5. optimize
     p_opt = subparsers.add_parser("optimize", help="Run institutional factor portfolio optimization & Ledoit-Wolf shrinkage")
@@ -113,7 +118,15 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
             p_args.append("--print-markdown")
         if args.check_schedule:
             p_args.append("--check-schedule")
-        p_args.extend(["--archive", str(args.archive)])
+        if args.no_ensemble:
+            p_args.append("--no-ensemble")
+        if args.no_optimizer:
+            p_args.append("--no-optimizer")
+        if args.optimizer_method:
+            p_args.extend(["--optimizer-method", args.optimizer_method])
+        if args.regime:
+            p_args.extend(["--regime", args.regime])
+        p_args.extend(["--archive", str(args.archive), "--symbols", args.symbols])
         return run_daily_pipeline_cli(p_args)
 
     elif args.subcommand == "optimize":

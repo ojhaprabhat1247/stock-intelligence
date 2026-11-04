@@ -52,6 +52,11 @@ class DailyExecutiveDigest:
     portfolio_daily_pnl: float
     portfolio_drawdown_pct: float
     active_positions_count: int
+    market_regime: str | None = None
+    regime_reasoning: str | None = None
+    factor_attributions: dict[str, dict[str, float]] | None = None
+    optimization_weights: dict[str, float] | None = None
+    risk_contributions: dict[str, float] | None = None
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -73,16 +78,24 @@ class DailyExecutiveDigest:
             chg = f"{self.benchmark_change_pct:+.2f}%" if self.benchmark_change_pct is not None else "N/A"
             lines.append(f"- **Benchmark ({self.benchmark_symbol})**: `INR {self.benchmark_close:,.2f}` ({chg})")
 
+        if self.market_regime is not None:
+            lines.extend([
+                "",
+                "## 2. Market Regime & Factor Dynamics",
+                f"- **Detected Macro Regime**: `{self.market_regime}`",
+                f"- **Context**: {self.regime_reasoning or 'Dynamic Bayesian Factor Weighting Active'}",
+            ])
+
         lines.extend([
             "",
-            "## 2. Portfolio & Risk Standing",
+            "## 3. Portfolio & Risk Standing",
             f"- **Total Portfolio Equity**: `INR {self.portfolio_equity:,.2f}`",
             f"- **Available Cash Buffer**: `INR {self.portfolio_cash:,.2f}`",
             f"- **Session Daily PnL**: `INR {self.portfolio_daily_pnl:+,.2f}`",
             f"- **Peak Drawdown**: `-{self.portfolio_drawdown_pct:.2f}%`",
             f"- **Active Positions**: `{self.active_positions_count}`",
             "",
-            "## 3. High-Conviction Model Signals",
+            "## 4. High-Conviction Model Signals",
             f"Evaluated `{self.total_symbols_evaluated}` symbols: "
             f"**BUY: {self.signals_summary.get('BUY', 0)}** | "
             f"**SELL: {self.signals_summary.get('SELL', 0)}** | "
@@ -101,9 +114,20 @@ class DailyExecutiveDigest:
                     f"{p.get('p_up', 0.0):.2f} | {p.get('p_down', 0.0):.2f} | {p.get('horizon', 5)} sessions |"
                 )
 
+        if self.optimization_weights:
+            lines.extend([
+                "",
+                "## 5. Institutional Factor Portfolio Allocation",
+                "| Symbol | Target Weight | Risk Contribution |",
+                "| :--- | :--- | :--- |",
+            ])
+            for sym, w in sorted(self.optimization_weights.items()):
+                rc = f"{self.risk_contributions.get(sym, 0.0) * 100:.1f}%" if self.risk_contributions else "N/A"
+                lines.append(f"| **{sym}** | {w * 100:.1f}% | {rc} |")
+
         lines.extend([
             "",
-            "## 4. Staged Orders for Tomorrow Morning (Market-on-Open)",
+            "## 6. Staged Orders for Tomorrow Morning (Market-on-Open)",
             "| Symbol | Action | Order Type | Qty | Est. Price | Total Cost | Stop Loss | Take Profit |",
             "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
         ])
@@ -131,14 +155,23 @@ class DailyExecutiveDigest:
             f"Generated: {self.generated_at} | Next Open: {self.next_session_date}",
             sep,
             f"Archive Integrity  : {self.archive_status} (Auto-Healed: {self.gaps_healed_count})",
+        ]
+        if self.market_regime is not None:
+            lines.append(f"Market Regime      : {self.market_regime}")
+        lines.extend([
             f"Portfolio Equity   : INR {self.portfolio_equity:,.2f} | Cash: INR {self.portfolio_cash:,.2f}",
             f"Daily PnL / DD     : INR {self.portfolio_daily_pnl:+,.2f} | Max DD: -{self.portfolio_drawdown_pct:.2f}%",
             f"Active Positions   : {self.active_positions_count}",
             sub,
             f"Signals Summary    : BUY: {self.signals_summary.get('BUY', 0)} | SELL: {self.signals_summary.get('SELL', 0)} | HOLD: {self.signals_summary.get('HOLD', 0)}",
+        ])
+        if self.optimization_weights:
+            weights_str = ", ".join(f"{s}: {w*100:.1f}%" for s, w in sorted(self.optimization_weights.items()))
+            lines.append(f"Optimal Weights    : {weights_str}")
+        lines.extend([
             sub,
             "STAGED MORNING EXECUTION ORDERS (MOO):",
-        ]
+        ])
         if not self.staged_orders:
             lines.append("  (No morning execution orders queued)")
         else:

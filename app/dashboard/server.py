@@ -146,7 +146,6 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/orders/execute":
             broker = self.server_context.get("paper_broker")
             if broker:
-                # Simulate morning open prices
                 open_prices = {"INFY": 1500.0, "RELIANCE": 2500.0, "TCS": 3500.0}
                 filled = broker.execute_morning_open("2026-11-03", open_prices)
                 self._send_json({"status": "SUCCESS", "message": f"Executed {len(filled)} order(s) via Paper Broker.", "filled_count": len(filled)})
@@ -248,6 +247,43 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 decisions.append(dec.to_dict())
 
             self._send_json({"status": "SUCCESS", "decisions": decisions})
+
+        elif path == "/api/pipeline/run":
+            symbols = data.get("symbols", ["INFY", "RELIANCE", "TCS"])
+            use_ensemble = bool(data.get("use_ensemble", True))
+            use_optimizer = bool(data.get("use_optimizer", True))
+            method_str = data.get("optimization_method", "MAX_SHARPE")
+            regime_str = data.get("regime")
+            dry_run = bool(data.get("dry_run", True))
+
+            pipe_config = DailyPipelineConfig(
+                archive_root=self.server_context.get("archive_root", Path("storage/historical_archive")),
+                symbols=symbols,
+                use_ensemble=use_ensemble,
+                use_optimizer=use_optimizer,
+                optimization_method=method_str,
+                regime_override=regime_str,
+                dry_run=dry_run,
+            )
+            orchestrator = DailyPipelineOrchestrator(pipe_config)
+            result = orchestrator.run()
+
+            if not dry_run and self.server_context.get("paper_broker"):
+                broker = self.server_context["paper_broker"]
+                for o in result.staged_orders:
+                    broker.stage_order(o, result.session_date)
+
+            self._send_json({
+                "status": "SUCCESS",
+                "session_date": result.session_date,
+                "next_session_date": result.next_session_date,
+                "market_regime": result.digest.market_regime,
+                "staged_orders_count": len(result.staged_orders),
+                "staged_orders": [o.to_dict() for o in result.staged_orders],
+                "optimization_weights": result.digest.optimization_weights,
+                "factor_attributions": result.digest.factor_attributions,
+                "archive_status": result.archive_status,
+            })
         else:
             self.send_error(404, "Endpoint Not Found")
 

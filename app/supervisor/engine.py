@@ -30,6 +30,9 @@ class AutonomousSupervisor:
         execution_gateway: Optional[AngelOneExecutionGateway] = None,
         alert_dispatcher: Optional[AlertDispatcher] = None,
         dry_run: bool = False,
+        use_ensemble: bool = True,
+        use_optimizer: bool = True,
+        optimization_method: str = "MAX_SHARPE",
     ):
         self.archive_root = Path(archive_root)
         self.symbols = symbols or ["INFY", "RELIANCE", "TCS"]
@@ -41,6 +44,9 @@ class AutonomousSupervisor:
         self.sentinel = PositionSentinel(enable_trailing_stop=True)
         self.interceptor = EmergencyOrderInterceptor(self.broker, self.dispatcher)
         self.dry_run = dry_run
+        self.use_ensemble = use_ensemble
+        self.use_optimizer = use_optimizer
+        self.optimization_method = optimization_method
 
         now_ist = self.scheduler.to_ist(datetime.now(timezone.utc))
         today = now_ist.date()
@@ -159,6 +165,15 @@ class AutonomousSupervisor:
         elif phase == SupervisorPhase.INTRADAY_SURVEILLANCE:
             self.state.surveillance_ticks += 1
             prices = live_prices or {s: 1500.0 for s in self.symbols}
+
+            # Dynamic regime-conditioned trailing stop parameterization
+            if self.state.market_regime == "HIGH_VOLATILITY":
+                self.sentinel.trailing_stop_pct = 0.05
+            elif self.state.market_regime == "BEAR_TRENDING":
+                self.sentinel.trailing_stop_pct = 0.025
+            else:
+                self.sentinel.trailing_stop_pct = 0.03
+
             report = self.sentinel.evaluate(self.broker.portfolio, prices, now=now_dt)
 
             emergency_orders = []
@@ -188,6 +203,7 @@ class AutonomousSupervisor:
                     "triggers_count": len(report.triggers),
                     "emergency_orders_filled": len(emergency_orders),
                     "trailing_stops_ratcheted": len(report.trailing_stops_updated),
+                    "trailing_stop_pct": self.sentinel.trailing_stop_pct,
                 },
             )
 
@@ -202,9 +218,15 @@ class AutonomousSupervisor:
                     as_of=now_dt,
                     auto_backfill=True,
                     dry_run=self.dry_run,
+                    use_ensemble=self.use_ensemble,
+                    use_optimizer=self.use_optimizer,
+                    optimization_method=self.optimization_method,
                 )
                 orchestrator = DailyPipelineOrchestrator(pipe_config)
                 result = orchestrator.run()
+
+                if result.digest.market_regime:
+                    self.state.market_regime = result.digest.market_regime
 
                 # Stage new morning orders in broker
                 for o in result.staged_orders:
@@ -222,6 +244,7 @@ class AutonomousSupervisor:
                         "archive_status": result.archive_status,
                         "gaps_healed": result.gaps_healed_count,
                         "staged_for_tomorrow": len(result.staged_orders),
+                        "market_regime": self.state.market_regime,
                     },
                 )
             else:

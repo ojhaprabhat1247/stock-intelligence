@@ -26,6 +26,10 @@ def run_daily_pipeline_cli(args_list: list[str] | None = None) -> int:
     parser.add_argument("--export-json", type=Path, help="Export briefing to JSON file")
     parser.add_argument("--print-markdown", action="store_true", help="Print briefing as Markdown to stdout")
     parser.add_argument("--check-schedule", action="store_true", help="Print exchange calendar schedule and exit")
+    parser.add_argument("--no-ensemble", action="store_true", help="Disable multi-horizon alpha ensemble")
+    parser.add_argument("--no-optimizer", action="store_true", help="Disable institutional portfolio optimizer")
+    parser.add_argument("--optimizer-method", type=str, default="MAX_SHARPE", help="Optimization method (MAX_SHARPE, RISK_PARITY, MIN_VARIANCE)")
+    parser.add_argument("--regime", type=str, default=None, help="Explicit market regime override")
 
     args = parser.parse_args(args_list)
 
@@ -66,6 +70,10 @@ def run_daily_pipeline_cli(args_list: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         export_markdown=args.export_markdown,
         export_json=args.export_json,
+        use_ensemble=not args.no_ensemble,
+        use_optimizer=not args.no_optimizer,
+        optimization_method=args.optimizer_method,
+        regime_override=args.regime,
     )
 
     orchestrator = DailyPipelineOrchestrator(config)
