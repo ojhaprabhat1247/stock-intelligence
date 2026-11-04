@@ -66,6 +66,12 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
     p_gw = subparsers.add_parser("gateway", help="Test Angel One SmartAPI authentication and RMS margins")
     p_gw.add_argument("--sandbox", action="store_true", default=True)
 
+    # 9. ensemble
+    p_ens = subparsers.add_parser("ensemble", help="Evaluate multi-horizon alpha signals with dynamic Bayesian regime weighting")
+    p_ens.add_argument("--symbols", type=str, default="INFY,RELIANCE,TCS")
+    p_ens.add_argument("--regime", type=str, default=None)
+    p_ens.add_argument("--dry-run", action="store_true")
+
     args = parser.parse_args(args_list)
 
     if not args.subcommand or args.subcommand == "status":
@@ -147,6 +153,15 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
         print(f"Live Connected  : {'YES' if standing.is_live else 'SANDBOX SIMULATED'}")
         print("=" * 65)
         return 0 if ok else 1
+
+    elif args.subcommand == "ensemble":
+        from app.ensemble.cli import run_ensemble_cli
+        ens_args = ["--symbols", args.symbols]
+        if args.regime:
+            ens_args.extend(["--regime", args.regime])
+        if args.dry_run:
+            ens_args.append("--dry-run")
+        return run_ensemble_cli(ens_args)
 
     return 0
 

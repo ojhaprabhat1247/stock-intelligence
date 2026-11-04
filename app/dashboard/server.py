@@ -221,6 +221,33 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 total_capital=capital,
             )
             self._send_json({"status": "SUCCESS", "allocation": res.to_dict()})
+
+        elif path == "/api/ensemble/evaluate":
+            symbols = data.get("symbols", ["INFY", "RELIANCE", "TCS"])
+            regime_str = data.get("regime")
+            from app.ensemble.models import AlphaSource, MarketRegime, FactorSignal
+            from app.ensemble.engine import AlphaEnsembleEngine
+
+            engine = AlphaEnsembleEngine()
+            regime = MarketRegime(regime_str) if regime_str else None
+            decisions = []
+
+            for sym in symbols:
+                t_dir = 0.6 if "RELIANCE" in sym else (0.2 if "TCS" in sym else -0.4)
+                f_dir = 0.7 if "RELIANCE" in sym else (0.5 if "TCS" in sym else -0.3)
+                v_dir = 0.3 if "INFY" in sym else 0.4
+                c_dir = 0.5 if "TCS" in sym else 0.1
+
+                sigs = [
+                    FactorSignal(AlphaSource.TECHNICAL_MOMENTUM, t_dir, 0.80, 5, "Technical momentum"),
+                    FactorSignal(AlphaSource.MULTI_HORIZON_FORECAST, f_dir, 0.85, 5, "Calibrated forecast"),
+                    FactorSignal(AlphaSource.FUNDAMENTAL_VALUATION, v_dir, 0.70, 21, "Valuation discount"),
+                    FactorSignal(AlphaSource.CATALYST_EVENT, c_dir, 0.60, 5, "Catalyst event"),
+                ]
+                dec = engine.evaluate(symbol=sym, signals=sigs, explicit_regime=regime)
+                decisions.append(dec.to_dict())
+
+            self._send_json({"status": "SUCCESS", "decisions": decisions})
         else:
             self.send_error(404, "Endpoint Not Found")
 
