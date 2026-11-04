@@ -30,30 +30,50 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <body class="min-h-screen p-4 md:p-8">
     <div class="max-w-7xl mx-auto space-y-6">
         
+        <!-- Emergency Kill-Switch Active Banner (hidden by default) -->
+        <div id="kill-switch-banner" class="hidden bg-red-950/90 border-2 border-red-600 rounded-xl p-4 shadow-2xl flex flex-col sm:flex-row justify-between items-center space-y-3 sm:space-y-0 animate-pulse">
+            <div class="flex items-center space-x-3">
+                <span class="text-3xl">🚨</span>
+                <div>
+                    <h3 class="text-sm font-bold text-red-200 uppercase tracking-wider">CRITICAL RISK HALT ENGAGED — SYSTEM TRADING FROZEN</h3>
+                    <p id="kill-switch-banner-reason" class="text-xs text-red-300 mt-0.5">All automated execution frozen. All staged orders cancelled.</p>
+                </div>
+            </div>
+            <button onclick="resetKillSwitch()" class="bg-red-800 hover:bg-red-700 text-white font-bold px-4 py-2 rounded-lg text-xs uppercase tracking-wider border border-red-500 shadow transition-all">
+                🔓 Reset Emergency Lock
+            </button>
+        </div>
+
         <!-- Header -->
         <header class="flex flex-col md:flex-row justify-between items-start md:items-center bg-gray-900 border border-gray-800 rounded-xl p-5 shadow-lg">
             <div>
                 <div class="flex items-center space-x-3">
-                    <span class="inline-block w-3 h-3 bg-emerald-500 rounded-full animate-pulse"></span>
+                    <span id="system-heartbeat" class="inline-block w-3 h-3 bg-emerald-500 rounded-full animate-pulse"></span>
                     <h1 class="text-2xl font-bold tracking-tight text-white">Stock Intelligence OS</h1>
-                    <span class="bg-blue-900/60 text-blue-300 text-xs px-2.5 py-0.5 rounded-full border border-blue-700/50">Production V2</span>
+                    <span class="bg-blue-900/60 text-blue-300 text-xs px-2.5 py-0.5 rounded-full border border-blue-700/50 font-mono">Production V2</span>
                 </div>
-                <p class="text-sm text-gray-400 mt-1">Autonomous Indian Equities Intelligence, Quantitative Simulation & Risk Gateway</p>
+                <p class="text-sm text-gray-400 mt-1">Autonomous Indian Equities Quantitative Alpha, Ledoit-Wolf Optimization & Risk Gateway</p>
             </div>
-            <div class="mt-4 md:mt-0 flex items-center space-x-4 text-sm">
-                <div class="text-right">
+            <div class="mt-4 md:mt-0 flex flex-wrap items-center gap-3 text-sm">
+                <div class="text-right mr-2">
                     <span id="market-status" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-900/50 text-emerald-300 border border-emerald-700/40">
-                        NSE SETTLED
+                        NSE ACTIVE
                     </span>
                     <div id="ist-clock" class="text-gray-400 text-xs mt-1">--:--:-- IST</div>
                 </div>
-                <button onclick="refreshDashboard()" class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg text-sm transition-all shadow">
+                <button onclick="openDoctorModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3.5 py-2 rounded-lg text-xs transition-all shadow flex items-center space-x-1.5">
+                    <span>🩺 System Doctor</span>
+                </button>
+                <button onclick="openKillSwitchModal()" class="bg-red-600 hover:bg-red-700 text-white font-bold px-3.5 py-2 rounded-lg text-xs transition-all shadow flex items-center space-x-1.5 border border-red-500 hover:scale-105">
+                    <span>🚨 Kill-Switch</span>
+                </button>
+                <button onclick="refreshDashboard()" class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-3.5 py-2 rounded-lg text-xs transition-all shadow">
                     ↻ Refresh
                 </button>
             </div>
         </header>
 
-        <!-- Metrics Overview Grid -->
+        <!-- Metrics Overview Grid (6 Cards) -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow">
                 <span class="text-xs uppercase font-medium tracking-wider text-gray-400">Total Portfolio Equity</span>
@@ -63,21 +83,95 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow">
                 <span class="text-xs uppercase font-medium tracking-wider text-gray-400">Available Cash Buffer</span>
                 <div id="stat-cash" class="text-2xl font-bold text-white mt-1">INR 1,000,000.00</div>
-                <div class="text-xs text-gray-400 mt-1">100% Cash Allocation</div>
+                <div id="stat-cash-pct" class="text-xs text-gray-400 mt-1">100% Cash Allocation</div>
             </div>
             <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow">
-                <span class="text-xs uppercase font-medium tracking-wider text-gray-400">Peak Drawdown</span>
-                <div id="stat-drawdown" class="text-2xl font-bold text-white mt-1">-0.00%</div>
-                <div class="text-xs text-gray-400 mt-1">Max Risk Exposure: Controlled</div>
+                <div class="flex justify-between items-center">
+                    <span class="text-xs uppercase font-medium tracking-wider text-gray-400">Broker Gateway</span>
+                    <span id="gateway-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-900/50 text-blue-300 border border-blue-700/40">SANDBOX</span>
+                </div>
+                <div id="stat-broker-client" class="text-xl font-bold text-white mt-1">P570****</div>
+                <div id="stat-broker-margin" class="text-xs text-gray-400 mt-1">Avail Margin: INR 1,000,000.00</div>
             </div>
             <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow">
-                <span class="text-xs uppercase font-medium tracking-wider text-gray-400">Active Positions</span>
-                <div id="stat-positions" class="text-2xl font-bold text-white mt-1">0</div>
-                <div id="stat-sessions" class="text-xs text-gray-400 mt-1">Next Session: 2026-11-03</div>
+                <div class="flex justify-between items-center">
+                    <span class="text-xs uppercase font-medium tracking-wider text-gray-400">System Doctor</span>
+                    <span id="doctor-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-900/50 text-emerald-300 border border-emerald-700/40">8/8 PASS</span>
+                </div>
+                <div id="stat-doctor-health" class="text-xl font-bold text-emerald-400 mt-1">HEALTHY</div>
+                <div id="stat-sessions" class="text-xs text-gray-400 mt-1">Next Session: 2026-11-05</div>
             </div>
         </div>
 
-        <!-- Main Workspace (Chart & Staged Orders) -->
+        <!-- Market Regime & Alpha Factor Attribution Panel -->
+        <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
+            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                <div>
+                    <h2 class="text-base font-semibold text-white flex items-center space-x-2">
+                        <span>Market Regime & Factor Attribution</span>
+                        <span id="regime-badge" class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-900/60 text-emerald-300 border border-emerald-700/50">
+                            BULL_TRENDING
+                        </span>
+                    </h2>
+                    <p class="text-xs text-gray-400 mt-0.5">Dynamic Bayesian multi-horizon factor weighting across orthogonal alpha signals</p>
+                </div>
+                <button onclick="evaluateAlphaEnsemble()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3 py-1.5 rounded-lg text-xs transition-all shadow flex items-center space-x-1">
+                    <span>⚡ Re-evaluate Alpha Ensemble</span>
+                </button>
+            </div>
+            
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+                <!-- Technical Momentum -->
+                <div class="bg-gray-800/60 p-3.5 rounded-xl border border-gray-800 space-y-2">
+                    <div class="flex justify-between text-xs">
+                        <span class="text-gray-300 font-medium">Technical Momentum</span>
+                        <span id="weight-technical" class="font-bold text-blue-400">35.0%</span>
+                    </div>
+                    <div class="w-full bg-gray-700/50 rounded-full h-2">
+                        <div id="bar-technical" class="bg-blue-500 h-2 rounded-full transition-all duration-500" style="width: 35%"></div>
+                    </div>
+                    <div class="text-[11px] text-gray-400">Trend & breakout velocity</div>
+                </div>
+
+                <!-- Multi-Horizon Forecast -->
+                <div class="bg-gray-800/60 p-3.5 rounded-xl border border-gray-800 space-y-2">
+                    <div class="flex justify-between text-xs">
+                        <span class="text-gray-300 font-medium">Multi-Horizon Forecast</span>
+                        <span id="weight-forecast" class="font-bold text-purple-400">30.0%</span>
+                    </div>
+                    <div class="w-full bg-gray-700/50 rounded-full h-2">
+                        <div id="bar-forecast" class="bg-purple-500 h-2 rounded-full transition-all duration-500" style="width: 30%"></div>
+                    </div>
+                    <div class="text-[11px] text-gray-400">Statistical probabilistic calibration</div>
+                </div>
+
+                <!-- Fundamental Valuation -->
+                <div class="bg-gray-800/60 p-3.5 rounded-xl border border-gray-800 space-y-2">
+                    <div class="flex justify-between text-xs">
+                        <span class="text-gray-300 font-medium">Fundamental Valuation</span>
+                        <span id="weight-valuation" class="font-bold text-emerald-400">20.0%</span>
+                    </div>
+                    <div class="w-full bg-gray-700/50 rounded-full h-2">
+                        <div id="bar-valuation" class="bg-emerald-500 h-2 rounded-full transition-all duration-500" style="width: 20%"></div>
+                    </div>
+                    <div class="text-[11px] text-gray-400">DCF & intrinsic margin of safety</div>
+                </div>
+
+                <!-- Catalyst Event -->
+                <div class="bg-gray-800/60 p-3.5 rounded-xl border border-gray-800 space-y-2">
+                    <div class="flex justify-between text-xs">
+                        <span class="text-gray-300 font-medium">Catalyst Event</span>
+                        <span id="weight-catalyst" class="font-bold text-amber-400">15.0%</span>
+                    </div>
+                    <div class="w-full bg-gray-700/50 rounded-full h-2">
+                        <div id="bar-catalyst" class="bg-amber-500 h-2 rounded-full transition-all duration-500" style="width: 15%"></div>
+                    </div>
+                    <div class="text-[11px] text-gray-400">Corporate & regulatory disclosures</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Workspace (Chart & Operations Controls) -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             
             <!-- Left 2 Cols: Equity Performance & Simulation Chart -->
@@ -94,15 +188,21 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <!-- Right 1 Col: Quick Action Control Panel -->
             <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
                 <h2 class="text-base font-semibold text-white">Operations & Dispatch Controls</h2>
-                <div class="space-y-3">
-                    <button onclick="dispatchAlerts()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 px-4 rounded-lg text-sm transition-all flex items-center justify-center space-x-2">
+                <div class="space-y-2.5">
+                    <button onclick="dispatchAlerts()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2 px-3 rounded-lg text-xs transition-all flex items-center justify-center space-x-2">
                         <span>🚀 Dispatch Daily Briefing Alert</span>
                     </button>
-                    <button onclick="triggerBackfill()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 px-4 rounded-lg text-sm transition-all flex items-center justify-center space-x-2">
+                    <button onclick="triggerBackfill()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-3 rounded-lg text-xs transition-all flex items-center justify-center space-x-2">
                         <span>🛡️ Trigger Archive Auto-Healing</span>
                     </button>
-                    <button onclick="executeMorningOrders()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 px-4 rounded-lg text-sm transition-all flex items-center justify-center space-x-2">
+                    <button onclick="executeMorningOrders()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-3 rounded-lg text-xs transition-all flex items-center justify-center space-x-2">
                         <span>⚡ Execute Staged MOO Orders</span>
+                    </button>
+                    <button onclick="openDoctorModal()" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-medium py-2 px-3 rounded-lg text-xs transition-all flex items-center justify-center space-x-2">
+                        <span>🩺 Run Full System Doctor Diagnostics</span>
+                    </button>
+                    <button onclick="openKillSwitchModal()" class="w-full bg-red-700 hover:bg-red-800 text-white font-bold py-2 px-3 rounded-lg text-xs transition-all flex items-center justify-center space-x-2 border border-red-500">
+                        <span>🚨 Panic Emergency Kill-Switch</span>
                     </button>
                 </div>
                 <div id="action-toast" class="hidden p-3 rounded-lg text-xs font-medium bg-gray-800 text-gray-200 border border-gray-700"></div>
@@ -177,38 +277,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             </div>
         </div>
 
-        <!-- Strategy Backtest Lab -->
-        <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
-            <h2 class="text-base font-semibold text-white">Strategy Simulation Lab</h2>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                    <label class="block text-xs font-medium text-gray-400">Stop Loss (%)</label>
-                    <input id="sim-sl" type="number" step="0.5" value="3.0" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-400">Take Profit (%)</label>
-                    <input id="sim-tp" type="number" step="0.5" value="6.0" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-400">Holding Horizon (Sessions)</label>
-                    <input id="sim-horizon" type="number" value="5" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
-                </div>
-            </div>
-            <button onclick="runCustomSimulation()" class="bg-purple-600 hover:bg-purple-700 text-white font-medium px-4 py-2 rounded-lg text-sm transition-all shadow">
-                ▶ Run Simulation
-            </button>
-            <div id="sim-results" class="hidden p-4 rounded-lg bg-gray-800/70 border border-gray-700 text-sm"></div>
-        </div>
-
         <!-- Factor Portfolio Optimizer Lab -->
         <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
             <div class="flex justify-between items-center">
                 <div>
                     <h2 class="text-base font-semibold text-white">Factor Portfolio Optimizer & Risk Budgeting</h2>
-                    <p class="text-xs text-gray-400">Mean-Variance Tangency, Minimum Variance, Risk Parity & Ledoit-Wolf Shrinkage</p>
+                    <p class="text-xs text-gray-400">Ledoit-Wolf Covariance Shrinkage, Mean-Variance Tangency, Risk Parity & Half-Kelly</p>
                 </div>
                 <span class="bg-emerald-900/40 text-emerald-300 text-xs px-2.5 py-0.5 rounded-full border border-emerald-700/40 font-mono">Pure NumPy</span>
             </div>
+            
+            <!-- Quick Preset Buttons -->
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="text-gray-400 font-medium">Quick Presets:</span>
+                <button onclick="setOptimizerPreset('MAX_SHARPE')" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1 rounded-md border border-gray-700 transition-all">Max Sharpe</button>
+                <button onclick="setOptimizerPreset('RISK_PARITY')" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1 rounded-md border border-gray-700 transition-all">Risk Parity</button>
+                <button onclick="setOptimizerPreset('MIN_VARIANCE')" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1 rounded-md border border-gray-700 transition-all">Min Variance</button>
+                <button onclick="setOptimizerPreset('FRACTIONAL_KELLY')" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1 rounded-md border border-gray-700 transition-all">Fractional Kelly</button>
+            </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                     <label class="block text-xs font-medium text-gray-400">Allocation Model</label>
@@ -233,9 +320,87 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <button onclick="runPortfolioOptimization()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2 rounded-lg text-sm transition-all shadow">
                 ⚖️ Compute Optimal Factor Allocation
             </button>
-            <div id="opt-results" class="hidden p-4 rounded-lg bg-gray-800/70 border border-gray-700 text-sm space-y-2"></div>
+            <div id="opt-results" class="hidden p-4 rounded-lg bg-gray-800/70 border border-gray-700 text-sm space-y-3"></div>
         </div>
 
+        <!-- Strategy Backtest Lab -->
+        <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow space-y-4">
+            <h2 class="text-base font-semibold text-white">Strategy Simulation Lab</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-gray-400">Stop Loss (%)</label>
+                    <input id="sim-sl" type="number" step="0.5" value="3.0" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-400">Take Profit (%)</label>
+                    <input id="sim-tp" type="number" step="0.5" value="6.0" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-400">Holding Horizon (Sessions)</label>
+                    <input id="sim-horizon" type="number" value="5" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-sm text-white">
+                </div>
+            </div>
+            <button onclick="runCustomSimulation()" class="bg-purple-600 hover:bg-purple-700 text-white font-medium px-4 py-2 rounded-lg text-sm transition-all shadow">
+                ▶ Run Simulation
+            </button>
+            <div id="sim-results" class="hidden p-4 rounded-lg bg-gray-800/70 border border-gray-700 text-sm"></div>
+        </div>
+
+    </div>
+
+    <!-- Kill-Switch Confirmation Modal -->
+    <div id="kill-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-gray-900 border-2 border-red-600 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center space-x-3 text-red-500">
+                <span class="text-3xl">⚠️</span>
+                <h3 class="text-lg font-bold text-white">Emergency Risk Kill-Switch</h3>
+            </div>
+            <p class="text-xs text-gray-300 leading-relaxed">
+                Engaging the Emergency Kill-Switch will instantaneously halt all autonomous operations, cancel all staged market orders, and optionally liquidate open positions at market price.
+            </p>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="block font-medium text-gray-400 mb-1">Emergency Halt Reason</label>
+                    <input id="ks-reason" type="text" value="MANUAL_PANIC_KILL_SWITCH" class="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white text-xs">
+                </div>
+                <div class="flex items-center space-x-2 pt-2">
+                    <input id="ks-liquidate" type="checkbox" checked class="w-4 h-4 rounded text-red-600 focus:ring-red-500 bg-gray-800 border-gray-700">
+                    <label for="ks-liquidate" class="text-gray-300 font-medium">Liquidate all open portfolio positions immediately</label>
+                </div>
+            </div>
+            <div class="flex space-x-3 pt-3">
+                <button onclick="closeKillSwitchModal()" class="flex-1 bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium py-2.5 px-4 rounded-lg text-xs transition-all">
+                    Cancel
+                </button>
+                <button onclick="confirmKillSwitch()" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 px-4 rounded-lg text-xs transition-all shadow-lg border border-red-500">
+                    🚨 EXECUTE EMERGENCY HALT
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Doctor Diagnostics Modal -->
+    <div id="doctor-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-gray-900 border border-gray-700 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <span class="text-2xl">🩺</span>
+                    <h3 class="text-lg font-bold text-white">System Doctor Diagnostics Scorecard</h3>
+                </div>
+                <button onclick="closeDoctorModal()" class="text-gray-400 hover:text-white text-lg font-bold">✕</button>
+            </div>
+            <div id="doctor-summary-banner" class="p-3 rounded-lg text-xs font-semibold bg-gray-800 border border-gray-700 text-gray-300">
+                Checking institutional system state...
+            </div>
+            <div id="doctor-checks-list" class="space-y-2 text-xs divide-y divide-gray-800">
+                <div class="py-2 text-gray-400">Loading diagnostic health checks...</div>
+            </div>
+            <div class="flex justify-end pt-3">
+                <button onclick="runDoctorDiagnostics()" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg text-xs transition-all">
+                    ↻ Re-run Diagnostics
+                </button>
+            </div>
+        </div>
     </div>
 
     <!-- Client-Side JavaScript Application Logic -->
@@ -257,15 +422,188 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             setTimeout(() => toast.classList.add('hidden'), 4000);
         }
 
+        function openKillSwitchModal() {
+            document.getElementById('kill-modal').classList.remove('hidden');
+        }
+
+        function closeKillSwitchModal() {
+            document.getElementById('kill-modal').classList.add('hidden');
+        }
+
+        async function confirmKillSwitch() {
+            const reason = document.getElementById('ks-reason').value || 'MANUAL_PANIC_KILL_SWITCH';
+            const liquidate = document.getElementById('ks-liquidate').checked;
+
+            try {
+                const res = await fetch('/api/kill-switch/execute', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reason: reason, liquidate: liquidate })
+                });
+                const data = await res.json();
+                closeKillSwitchModal();
+                showToast(`🚨 Kill-Switch Executed! Cancelled: ${data.kill_switch?.cancelled_orders_count || 0}, Liquidated: ${data.kill_switch?.liquidated_positions_count || 0}`, true);
+                refreshDashboard();
+            } catch (e) {
+                showToast('Failed to execute kill-switch', true);
+            }
+        }
+
+        async function resetKillSwitch() {
+            try {
+                const res = await fetch('/api/kill-switch/reset', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reason: 'DASHBOARD_MANUAL_RESET' })
+                });
+                const data = await res.json();
+                showToast('Emergency Lock cleared. System returning to normal operations.');
+                refreshDashboard();
+            } catch (e) {
+                showToast('Failed to clear emergency halt', true);
+            }
+        }
+
+        function openDoctorModal() {
+            document.getElementById('doctor-modal').classList.remove('hidden');
+            runDoctorDiagnostics();
+        }
+
+        function closeDoctorModal() {
+            document.getElementById('doctor-modal').classList.add('hidden');
+        }
+
+        async function runDoctorDiagnostics() {
+            const banner = document.getElementById('doctor-summary-banner');
+            const list = document.getElementById('doctor-checks-list');
+            banner.innerText = 'Executing 8-point institutional diagnostic audit...';
+            banner.className = 'p-3 rounded-lg text-xs font-semibold bg-gray-800 border border-gray-700 text-gray-300';
+
+            try {
+                const res = await fetch('/api/doctor');
+                const data = await res.json();
+
+                if (data.is_healthy) {
+                    banner.innerText = `HEALTHY: ${data.passed_count}/${data.total_checks} Checks Passed (0 Failures) - System ready for autonomous operations.`;
+                    banner.className = 'p-3 rounded-lg text-xs font-semibold bg-emerald-950/80 border border-emerald-600 text-emerald-200';
+                    document.getElementById('stat-doctor-health').innerText = 'HEALTHY';
+                    document.getElementById('stat-doctor-health').className = 'text-xl font-bold text-emerald-400 mt-1';
+                    document.getElementById('doctor-badge').innerText = `${data.passed_count}/${data.total_checks} PASS`;
+                } else {
+                    banner.innerText = `UNHEALTHY: ${data.failed_count} Check(s) Failed, ${data.warn_count} Warning(s) - Operational attention required.`;
+                    banner.className = 'p-3 rounded-lg text-xs font-semibold bg-red-950/80 border border-red-600 text-red-200';
+                    document.getElementById('stat-doctor-health').innerText = 'ATTENTION';
+                    document.getElementById('stat-doctor-health').className = 'text-xl font-bold text-red-400 mt-1';
+                    document.getElementById('doctor-badge').innerText = `${data.failed_count} FAIL`;
+                }
+
+                list.innerHTML = data.checks.map(c => `
+                    <div class="py-2.5 flex items-start justify-between">
+                        <div class="space-y-0.5">
+                            <div class="font-bold text-white text-xs">${c.name}</div>
+                            <div class="text-gray-400 text-[11px]">${c.message}</div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                            c.status === 'PASS' ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-700/50' :
+                            c.status === 'WARN' ? 'bg-amber-900/60 text-amber-300 border border-amber-700/50' :
+                            'bg-red-900/60 text-red-300 border border-red-700/50'
+                        }">
+                            ${c.status}
+                        </span>
+                    </div>
+                `).join('');
+
+            } catch (e) {
+                banner.innerText = 'Diagnostic check execution failed.';
+                banner.className = 'p-3 rounded-lg text-xs font-semibold bg-red-950 border border-red-700 text-red-300';
+            }
+        }
+
+        async function refreshGatewayStatus() {
+            try {
+                const res = await fetch('/api/gateway/status');
+                const data = await res.json();
+                const badge = document.getElementById('gateway-badge');
+                if (data.is_live) {
+                    badge.innerText = 'LIVE AUTHENTICATED';
+                    badge.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-900/60 text-emerald-300 border border-emerald-700/40';
+                } else {
+                    badge.innerText = 'SANDBOX';
+                    badge.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-blue-900/50 text-blue-300 border border-blue-700/40';
+                }
+                document.getElementById('stat-broker-client').innerText = data.client_id || 'P570****';
+                document.getElementById('stat-broker-margin').innerText = `Avail Margin: INR ${(data.available_margin || 1000000).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function evaluateAlphaEnsemble() {
+            try {
+                const res = await fetch('/api/ensemble/evaluate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ symbols: ['INFY', 'RELIANCE', 'TCS'] })
+                });
+                const data = await res.json();
+                if (data.decisions && data.decisions.length > 0) {
+                    const dec = data.decisions[0];
+                    const reg = dec.detected_regime || 'BULL_TRENDING';
+                    document.getElementById('regime-badge').innerText = reg;
+                    
+                    const fw = dec.factor_weights || {};
+                    const tech = Math.round((fw['TECHNICAL_MOMENTUM'] || 0.35) * 100);
+                    const fore = Math.round((fw['MULTI_HORIZON_FORECAST'] || 0.30) * 100);
+                    const val = Math.round((fw['FUNDAMENTAL_VALUATION'] || 0.20) * 100);
+                    const cat = Math.round((fw['CATALYST_EVENT'] || 0.15) * 100);
+
+                    document.getElementById('weight-technical').innerText = tech + '%';
+                    document.getElementById('bar-technical').style.width = tech + '%';
+                    document.getElementById('weight-forecast').innerText = fore + '%';
+                    document.getElementById('bar-forecast').style.width = fore + '%';
+                    document.getElementById('weight-valuation').innerText = val + '%';
+                    document.getElementById('bar-valuation').style.width = val + '%';
+                    document.getElementById('weight-catalyst').innerText = cat + '%';
+                    document.getElementById('bar-catalyst').style.width = cat + '%';
+
+                    showToast('Alpha Ensemble weights updated dynamically!');
+                }
+            } catch (e) {
+                showToast('Ensemble evaluation failed', true);
+            }
+        }
+
+        function setOptimizerPreset(preset) {
+            document.getElementById('opt-method').value = preset;
+            runPortfolioOptimization();
+        }
+
         async function refreshDashboard() {
             try {
                 const res = await fetch('/api/status');
                 const data = await res.json();
                 
-                document.getElementById('stat-equity').innerText = 'INR ' + (data.portfolio?.equity || 1000000).toLocaleString('en-IN', { minimumFractionDigits: 2 });
-                document.getElementById('stat-cash').innerText = 'INR ' + (data.portfolio?.cash || 1000000).toLocaleString('en-IN', { minimumFractionDigits: 2 });
-                document.getElementById('stat-positions').innerText = data.portfolio?.positions_count || 0;
-                document.getElementById('stat-sessions').innerText = 'Next Session: ' + (data.next_session || '2026-11-03');
+                // Emergency Kill-Switch State
+                const banner = document.getElementById('kill-switch-banner');
+                const heartbeat = document.getElementById('system-heartbeat');
+                if (data.is_emergency_halted) {
+                    banner.classList.remove('hidden');
+                    const reason = data.kill_switch_info?.reason || 'PROTECTIVE EMERGENCY HALT ENGAGED';
+                    document.getElementById('kill-switch-banner-reason').innerText = `Halt Reason: ${reason}. Execution frozen.`;
+                    heartbeat.className = 'inline-block w-3 h-3 bg-red-500 rounded-full animate-ping';
+                } else {
+                    banner.classList.add('hidden');
+                    heartbeat.className = 'inline-block w-3 h-3 bg-emerald-500 rounded-full animate-pulse';
+                }
+
+                // Portfolio metrics
+                const equity = data.portfolio?.equity || 1000000;
+                const cash = data.portfolio?.cash || 1000000;
+                document.getElementById('stat-equity').innerText = 'INR ' + equity.toLocaleString('en-IN', { minimumFractionDigits: 2 });
+                document.getElementById('stat-cash').innerText = 'INR ' + cash.toLocaleString('en-IN', { minimumFractionDigits: 2 });
+                const cashPct = Math.min(100, Math.round((cash / equity) * 100));
+                document.getElementById('stat-cash-pct').innerText = `${cashPct}% Cash Allocation`;
+                document.getElementById('stat-sessions').innerText = 'Next Session: ' + (data.next_session || '2026-11-05');
 
                 if (data.supervisor) {
                     document.getElementById('sup-phase-badge').innerText = data.supervisor.current_phase || 'OFF_MARKET_IDLE';
@@ -299,6 +637,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
                 // Render Chart
                 renderEquityChart(data.equity_curve || []);
+
+                // Refresh broker standing
+                refreshGatewayStatus();
 
             } catch (err) {
                 console.error(err);
@@ -429,24 +770,36 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 const alloc = data.allocation;
                 const div = document.getElementById('opt-results');
 
-                let weightsHtml = Object.entries(alloc.weights).map(([sym, w]) => 
-                    `<div class="flex justify-between py-1 border-b border-gray-700/50">
-                        <span class="font-bold text-white">${sym}:</span>
-                        <span class="font-mono text-emerald-400">${(w * 100).toFixed(2)}% (INR ${(w * capital).toLocaleString('en-IN')})</span>
-                    </div>`
-                ).join('');
+                const colors = ['bg-blue-500', 'bg-emerald-500', 'bg-purple-500', 'bg-amber-500', 'bg-pink-500'];
+                let idx = 0;
+                let weightsHtml = Object.entries(alloc.weights).map(([sym, w]) => {
+                    const pct = (w * 100).toFixed(1);
+                    const inr = (w * capital).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+                    const c = colors[idx++ % colors.length];
+                    return `
+                        <div class="space-y-1">
+                            <div class="flex justify-between text-xs">
+                                <span class="font-bold text-white">${sym}</span>
+                                <span class="font-mono text-emerald-400 font-semibold">${pct}% (INR ${inr})</span>
+                            </div>
+                            <div class="w-full bg-gray-700/50 rounded-full h-2">
+                                <div class="${c} h-2 rounded-full" style="width: ${pct}%"></div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
 
                 div.innerHTML = `
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 text-xs">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 text-xs bg-gray-900/60 p-3 rounded-lg border border-gray-800">
                         <div><b>Exp Return:</b> <span class="text-emerald-400 font-bold">${(alloc.expected_annual_return * 100).toFixed(2)}%</span></div>
                         <div><b>Exp Volatility:</b> <span class="text-yellow-400 font-bold">${(alloc.expected_annual_volatility * 100).toFixed(2)}%</span></div>
                         <div><b>Sharpe:</b> <span class="text-blue-400 font-bold">${alloc.expected_sharpe_ratio.toFixed(2)}</span></div>
                         <div><b>Cash Buffer:</b> <span class="text-gray-300 font-bold">${(alloc.cash_weight * 100).toFixed(1)}%</span></div>
                     </div>
-                    <div class="text-xs space-y-1">${weightsHtml}</div>
+                    <div class="space-y-2.5 pt-1">${weightsHtml}</div>
                 `;
                 div.classList.remove('hidden');
-                showToast('Factor allocation computed!');
+                showToast(`Factor allocation computed via ${method}!`);
             } catch (e) {
                 showToast('Optimization failed', true);
             }

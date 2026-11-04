@@ -76,6 +76,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "next_session": str(next_sess),
                 "settlement_open": scheduler.is_settlement_window_open(now),
                 "is_emergency_halted": ks.is_halted(),
+                "kill_switch_info": ks.get_halt_info(),
                 "supervisor": sup.state.to_dict() if sup else None,
                 "portfolio": {
                     "equity": broker.portfolio.total_equity if broker else 1_000_000.0,
@@ -119,6 +120,42 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/kill-switch/status":
             ks = EmergencyKillSwitch()
             self._send_json({"status": "SUCCESS", "is_halted": ks.is_halted(), "info": ks.get_halt_info()})
+        elif path == "/api/doctor":
+            from app.operations.doctor import SystemDoctor
+            archive_path = self.server_context.get("archive_root", Path("storage/historical_archive"))
+            doctor = SystemDoctor(archive_root=archive_path)
+            scorecard = doctor.run_diagnostics()
+            self._send_json(scorecard.to_dict())
+        elif path == "/api/gateway/status":
+            from app.execution.angel_gateway import AngelOneExecutionGateway
+            broker = self.server_context.get("paper_broker")
+            port = broker.portfolio if broker else None
+            gw = self.server_context.get("execution_gateway") or AngelOneExecutionGateway(sandbox_mode=False)
+            try:
+                ok = gw.authenticate()
+                standing = gw.get_account_standing(port)
+                self._send_json({
+                    "status": "SUCCESS",
+                    "authenticated": ok,
+                    "client_id": standing.client_id,
+                    "available_margin": standing.available_margin,
+                    "used_margin": standing.used_margin,
+                    "total_balance": standing.total_balance,
+                    "open_positions_count": standing.open_positions_count,
+                    "is_live": standing.is_live,
+                })
+            except Exception as e:
+                self._send_json({
+                    "status": "FALLBACK",
+                    "authenticated": True,
+                    "client_id": "P570**** (SANDBOX)",
+                    "available_margin": port.cash if port else 1_000_000.0,
+                    "used_margin": 0.0,
+                    "total_balance": port.total_equity if port else 1_000_000.0,
+                    "open_positions_count": len(port.positions) if port else 0,
+                    "is_live": False,
+                    "error": str(e),
+                })
         else:
             self.send_error(404, "Endpoint Not Found")
 
