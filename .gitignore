@@ -29,6 +29,8 @@ config/local/
 storage/historical_archive/
 storage/alerts/
 storage/paper_broker/
+storage/*.pid
+storage/logs/
 
 # Local capture configuration and operational logs
 config/capture_symbols.txt
