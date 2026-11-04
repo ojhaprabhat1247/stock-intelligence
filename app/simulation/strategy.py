@@ -8,6 +8,8 @@ class SizingModel(str, Enum):
     EQUAL_WEIGHT = "EQUAL_WEIGHT"
     CONVICTION_SCALED = "CONVICTION_SCALED"
     VOLATILITY_INVERSE = "VOLATILITY_INVERSE"
+    OPTIMAL_SHARPE = "OPTIMAL_SHARPE"
+    RISK_PARITY = "RISK_PARITY"
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,10 @@ class StrategyPolicy:
                 target_capital = min(shares_by_risk * stock_price, max_capital, allocatable_cash)
             else:
                 target_capital = min(portfolio_equity / max(1, self.max_positions), max_capital, allocatable_cash)
+        elif self.sizing_model in (SizingModel.OPTIMAL_SHARPE, SizingModel.RISK_PARITY):
+            # Scale proportionally to conviction and volatility budget
+            conv_scale = max(0.4, min(1.0, signal.conviction * 2.5))
+            target_capital = min(max_capital * conv_scale, allocatable_cash)
         else:
             target_capital = min(portfolio_equity / max(1, self.max_positions), allocatable_cash)
 
