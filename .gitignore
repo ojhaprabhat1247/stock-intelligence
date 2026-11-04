@@ -30,6 +30,8 @@ storage/historical_archive/
 storage/alerts/
 storage/paper_broker/
 storage/*.pid
+storage/*.lock
+storage/*.jsonl
 storage/logs/
 
 # Local capture configuration and operational logs

@@ -86,6 +86,13 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
     p_ks.add_argument("--reset", action="store_true", help="Reset and clear active emergency halt")
     p_ks.add_argument("--status", action="store_true", help="Display current kill-switch status")
 
+    # 11. doctor
+    p_doc = subparsers.add_parser("doctor", help="Run institutional system doctor health checks & diagnostics")
+    p_doc.add_argument("--archive", type=Path, default=Path("storage/historical_archive"))
+    p_doc.add_argument("--storage", type=Path, default=Path("storage"))
+    p_doc.add_argument("--json", action="store_true", help="Output diagnostic scorecard in JSON format")
+    p_doc.add_argument("--strict", action="store_true", help="Exit with non-zero code if any check is WARN or FAIL")
+
     args = parser.parse_args(args_list)
 
     if not args.subcommand or args.subcommand == "status":
@@ -219,6 +226,15 @@ def run_master_cli(args_list: Optional[List[str]] = None) -> int:
             print(f"Audit Log           : {stat.audit_log_path}")
             print("=" * 65)
             return 0
+
+    elif args.subcommand == "doctor":
+        from app.operations.doctor import run_doctor_cli
+        doc_args = ["--archive", str(args.archive), "--storage", str(args.storage)]
+        if args.json:
+            doc_args.append("--json")
+        if args.strict:
+            doc_args.append("--strict")
+        return run_doctor_cli(doc_args)
 
     return 0
 
